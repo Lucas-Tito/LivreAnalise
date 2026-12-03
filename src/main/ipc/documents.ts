@@ -1,43 +1,42 @@
 import { dialog, ipcMain } from 'electron'
-import { basename, extname } from 'path'
 import { IPC } from '@shared/ipc'
-import type { DocumentRecord } from '@shared/types'
+import type { ImportDocumentsResult } from '@shared/types'
 import {
-  createDocument,
   deleteDocument,
   getDocument,
+  getDocumentFile,
   listDocuments,
+  reconcilePdfText,
   renameDocument,
   updateDocumentText
 } from '../db/repositories'
-import { extractText } from '../services/textExtract'
+import { IMPORTABLE_EXTENSIONS, importDocumentFiles } from '../services/documentImport'
 
 export function registerDocumentHandlers(): void {
   ipcMain.handle(IPC.documents.list, async () => listDocuments())
 
   ipcMain.handle(IPC.documents.get, async (_e, id: number) => getDocument(id))
 
-  ipcMain.handle(IPC.documents.import, async (): Promise<DocumentRecord[]> => {
+  ipcMain.handle(IPC.documents.import, async (): Promise<ImportDocumentsResult> => {
     const result = await dialog.showOpenDialog({
       title: 'Importar documentos',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Documentos', extensions: ['txt', 'docx'] }]
+      filters: [{ name: 'Documentos', extensions: IMPORTABLE_EXTENSIONS }]
     })
-    if (result.canceled || result.filePaths.length === 0) return []
-    const created: DocumentRecord[] = []
-    for (const filePath of result.filePaths) {
-      const extracted = await extractText(filePath)
-      const name = basename(filePath, extname(filePath))
-      const doc = createDocument({
-        name,
-        plainText: extracted.text,
-        originalFormat: extracted.format,
-        sourceFilename: basename(filePath)
-      })
-      created.push(doc)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { documents: [], warnings: [] }
     }
-    return created
+    return importDocumentFiles(result.filePaths)
   })
+
+  ipcMain.handle(IPC.documents.getFile, async (_e, id: number) => {
+    return getDocumentFile(id)?.data ?? null
+  })
+
+  ipcMain.handle(
+    IPC.documents.reconcilePdfText,
+    async (_e, id: number, text: string) => reconcilePdfText(id, text)
+  )
 
   ipcMain.handle(IPC.documents.rename, async (_e, id: number, name: string) => {
     renameDocument(id, name)

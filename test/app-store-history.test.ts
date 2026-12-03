@@ -15,7 +15,10 @@ describe('app store history (integration)', () => {
           list: repos.listDocuments,
           get: repos.getDocument,
           rename: repos.renameDocument,
-          import: () => [repos.createDocument({ name: 'Importado', plainText: 'texto', originalFormat: 'txt', sourceFilename: 'd.txt' })]
+          import: () => ({
+            documents: [repos.createDocument({ name: 'Importado', plainText: 'texto', originalFormat: 'txt', sourceFilename: 'd.txt' })],
+            warnings: []
+          })
         },
         codes: { list: repos.listCodes },
         collections: {

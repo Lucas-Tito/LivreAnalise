@@ -18,6 +18,18 @@ CREATE INDEX IF NOT EXISTS notes_by_document ON notes(document_id);
 CREATE INDEX IF NOT EXISTS notes_by_scope ON notes(scope);
 `
 
+// O arquivo original de um documento que é exibido como ele é (o PDF), e não
+// como texto. Fica numa tabela à parte para a listagem de documentos não
+// carregar os bytes: só abrir o documento os lê.
+export const DOCUMENT_FILES_DDL = `
+CREATE TABLE IF NOT EXISTS document_files (
+  document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+  mime_type TEXT NOT NULL,
+  data BLOB NOT NULL,
+  sha256 TEXT NOT NULL
+);
+`
+
 export const SCHEMA_DDL = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -84,4 +96,5 @@ CREATE INDEX IF NOT EXISTS codings_by_document ON codings(document_id);
 CREATE INDEX IF NOT EXISTS codings_by_code ON codings(code_id);
 CREATE INDEX IF NOT EXISTS codes_by_parent ON codes(parent_id);
 ${NOTES_DDL}
+${DOCUMENT_FILES_DDL}
 `

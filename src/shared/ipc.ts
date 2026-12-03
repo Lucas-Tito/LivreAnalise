@@ -14,6 +14,7 @@ import type {
   CreateGroupFromCodesInput,
   CreateNoteInput,
   DocumentRecord,
+  ImportDocumentsResult,
   DocumentWithText,
   ExportResult,
   ImportReport,
@@ -51,6 +52,8 @@ export const IPC = {
     import: 'documents:import',
     rename: 'documents:rename',
     updateText: 'documents:updateText',
+    getFile: 'documents:getFile',
+    reconcilePdfText: 'documents:reconcilePdfText',
     delete: 'documents:delete'
   },
   codes: {
@@ -147,9 +150,13 @@ export interface Api {
   documents: {
     list: () => Promise<DocumentRecord[]>
     get: (id: number) => Promise<DocumentWithText | null>
-    import: () => Promise<DocumentRecord[]>
+    import: () => Promise<ImportDocumentsResult>
     rename: (id: number, name: string) => Promise<void>
     updateText: (id: number, text: string) => Promise<void>
+    /** Bytes do arquivo original (o PDF); null para documento de texto. */
+    getFile: (id: number) => Promise<Uint8Array | null>
+    /** Alinha o texto guardado do PDF ao que o leitor extraiu; true se mudou. */
+    reconcilePdfText: (id: number, text: string) => Promise<boolean>
     delete: (id: number) => Promise<void>
   }
   codes: {

@@ -37,6 +37,7 @@
     "ffmpeg-static": "^5.2.0",
     "jszip": "^3.10.1",
     "mammoth": "^1.9.0",
+    "pdfjs-dist": "5.4.624",
     "uuid": "^11.0.5"
   },
   "devDependencies": {

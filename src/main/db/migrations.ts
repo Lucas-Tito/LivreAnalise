@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { NOTES_DDL, SCHEMA_DDL } from './ddl'
+import { DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL } from './ddl'
 
 /**
  * Versão do schema do banco, independente da versão do aplicativo
@@ -7,7 +7,7 @@ import { NOTES_DDL, SCHEMA_DDL } from './ddl'
  * versionamento, não têm carimbo (`user_version = 0`) e correspondem à
  * versão 1.
  */
-export const CURRENT_SCHEMA_VERSION = 2
+export const CURRENT_SCHEMA_VERSION = 3
 
 export interface Migration {
   version: number
@@ -31,6 +31,13 @@ export const MIGRATIONS: Migration[] = [
     description: 'cria a tabela de notas (memos de projeto, documento e trecho)',
     up: (raw) => {
       raw.exec(NOTES_DDL)
+    }
+  },
+  {
+    version: 3,
+    description: 'cria a tabela do arquivo original dos documentos (PDF)',
+    up: (raw) => {
+      raw.exec(DOCUMENT_FILES_DDL)
     }
   }
 ]

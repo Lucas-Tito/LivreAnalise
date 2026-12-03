@@ -23,7 +23,7 @@ export interface RecentProjectWithStats extends RecentProject {
   stats: ProjectStats | null
 }
 
-export type DocumentFormat = 'txt' | 'docx'
+export type DocumentFormat = 'txt' | 'docx' | 'pdf'
 
 export interface DocumentRecord {
   id: number
@@ -198,6 +198,12 @@ export interface ImportReport {
   codings: number
   notes: number
   skipped: string[]
+}
+
+export interface ImportDocumentsResult {
+  documents: DocumentRecord[]
+  /** Avisos por arquivo: o que não entrou, ou entrou com ressalva. */
+  warnings: string[]
 }
 
 export interface ExportResult {

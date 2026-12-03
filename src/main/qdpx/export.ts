@@ -47,7 +47,20 @@ export function buildProjectFromDb(projectName: string): {
       .filter((guid): guid is string => Boolean(guid))
   }))
 
-  const qdpxDocuments: QdpxDocument[] = listDocuments().map((docRecord) => {
+  const documentRecords = listDocuments()
+  // Até o .qdpx levar o PDF original (PDFSource), o PDF sai como o texto
+  // extraído dele, com as citações no lugar certo desse texto.
+  const pdfs = documentRecords.filter((d) => d.originalFormat === 'pdf')
+  if (pdfs.length > 0) {
+    warnings.push(
+      `${pdfs.length === 1 ? 'O PDF' : `Os ${pdfs.length} PDFs`} (${pdfs
+        .map((d) => `"${d.name}"`)
+        .join(', ')}) ${pdfs.length === 1 ? 'foi exportado' : 'foram exportados'} só como texto: ` +
+        'as citações e as notas vão junto, mas o arquivo PDF ainda não entra no .qdpx.'
+    )
+  }
+
+  const qdpxDocuments: QdpxDocument[] = documentRecords.map((docRecord) => {
     const doc = getDocument(docRecord.id)
     const codings = listCodingsByDocument(docRecord.id)
     const groupedBySpan = new Map<string, QdpxSelection>()

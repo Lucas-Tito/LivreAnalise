@@ -307,9 +307,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   importDocuments: async () => {
     set({ busy: true })
     try {
-      await window.api.documents.import()
+      const { warnings } = await window.api.documents.import()
       await get().refreshDocuments()
       await get().refreshHistory()
+      if (warnings.length > 0) alert(warnings.join('\n\n'))
     } finally {
       set({ busy: false })
     }
