@@ -2,6 +2,7 @@ import { type JSX, useEffect, useState } from 'react'
 import { TopBar } from './TopBar'
 import { Sidebar } from './Sidebar'
 import { TranscriptPanel } from './TranscriptPanel'
+import { PdfViewer } from './PdfViewer'
 import { NotesPanel } from './NotesPanel'
 import { CodeQuotationsDialog } from './CodeQuotationsDialog'
 import { UnsavedTextDialog } from './UnsavedTextDialog'
@@ -12,6 +13,7 @@ export function Workspace(): JSX.Element {
   const [viewCode, setViewCode] = useState<CodeWithCount | null>(null)
   const notesPanelOpen = useAppStore((s) => s.notesPanelOpen)
   const podeSairDoTexto = useAppStore((s) => s.podeSairDoTexto)
+  const currentDocument = useAppStore((s) => s.currentDocument)
 
   // O main só pede isto quando há texto não salvo (#31).
   useEffect(
@@ -27,7 +29,13 @@ export function Workspace(): JSX.Element {
       <TopBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar onViewCode={setViewCode} />
-        <TranscriptPanel />
+        {/* O PDF é mostrado como a página que ele é; o resto, como texto. A
+            chave recomeça o leitor a cada documento, sem estado do anterior. */}
+        {currentDocument?.originalFormat === 'pdf' ? (
+          <PdfViewer key={currentDocument.id} />
+        ) : (
+          <TranscriptPanel />
+        )}
         {notesPanelOpen && <NotesPanel />}
       </div>
       <CodeQuotationsDialog
