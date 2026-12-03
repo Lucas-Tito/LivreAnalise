@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  blob,
   integer,
   primaryKey,
   sqliteTable,
@@ -31,6 +32,15 @@ export const documents = sqliteTable('documents', {
   importedAt: text('imported_at')
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`)
+})
+
+export const documentFiles = sqliteTable('document_files', {
+  documentId: integer('document_id')
+    .primaryKey()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  mimeType: text('mime_type').notNull(),
+  data: blob('data', { mode: 'buffer' }).notNull(),
+  sha256: text('sha256').notNull()
 })
 
 export const codes = sqliteTable('codes', {
@@ -119,6 +129,7 @@ export const notes = sqliteTable('notes', {
 
 export type ProjectMetaRow = typeof projectMeta.$inferSelect
 export type DocumentRow = typeof documents.$inferSelect
+export type DocumentFileRow = typeof documentFiles.$inferSelect
 export type CodeRow = typeof codes.$inferSelect
 export type CollectionRow = typeof collections.$inferSelect
 export type CodingRow = typeof codings.$inferSelect

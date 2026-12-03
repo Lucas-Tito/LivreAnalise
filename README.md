@@ -50,10 +50,32 @@ mas a janela aberta segue na versão antiga até você reiniciar.
 
 ### Documentos
 
-Importa `.docx`, `.txt` e outros formatos de texto para dentro do projeto. O conteúdo é
-copiado para o `.liva`, então mover ou apagar o arquivo original depois não quebra o
-projeto. O texto pode ser editado dentro do app, e as codificações existentes acompanham
-a edição em vez de se deslocarem.
+Importa `.pdf`, `.docx` e `.txt` para dentro do projeto. O conteúdo é copiado para o
+`.liva`, então mover ou apagar o arquivo original depois não quebra o projeto. O texto
+de `.docx` e `.txt` pode ser editado dentro do app, e as codificações existentes
+acompanham a edição em vez de se deslocarem.
+
+#### PDF
+
+O PDF não é convertido em texto: ele aparece como é, página por página, como num leitor
+de PDF, e você seleciona e codifica o texto por cima da página. Tem rolagem contínua,
+zoom (ajustar à largura, `Ctrl +`, `Ctrl −`, `Ctrl` + roda), ida direto para uma página
+e busca (`Ctrl+F`).
+
+- **O arquivo inteiro vai para dentro do `.liva`.** Cada versão automática do projeto é
+  uma cópia do `.liva`, então um PDF grande pesa também nas versões.
+- **A citação é uma posição no texto do PDF**, o mesmo que o REFI-QDA define. Por isso
+  contagem, busca, notas de trecho e exportação para IA funcionam igual aos outros
+  documentos. O texto do PDF não pode ser editado.
+- **PDF digitalizado (só imagem)** é importado e pode ser lido, mas ainda não dá para
+  codificar: não há texto para selecionar.
+- **PDF com senha** não é importado. Remova a senha antes, por exemplo imprimindo para
+  PDF.
+- **No `.qdpx`**, por enquanto o PDF sai como o texto extraído dele, com as citações e as
+  notas; o arquivo PDF em si ainda não vai junto.
+
+Os PDFs são lidos com o [pdf.js](https://github.com/mozilla/pdf.js), da Mozilla, o mesmo
+leitor do Firefox.
 
 ### Codificação
 

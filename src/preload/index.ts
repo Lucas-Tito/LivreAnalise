@@ -18,6 +18,9 @@ const api: Api = {
     import: () => ipcRenderer.invoke(IPC.documents.import),
     rename: (id, name) => ipcRenderer.invoke(IPC.documents.rename, id, name),
     updateText: (id, text) => ipcRenderer.invoke(IPC.documents.updateText, id, text),
+    getFile: (id) => ipcRenderer.invoke(IPC.documents.getFile, id),
+    reconcilePdfText: (id, text) =>
+      ipcRenderer.invoke(IPC.documents.reconcilePdfText, id, text),
     delete: (id) => ipcRenderer.invoke(IPC.documents.delete, id)
   },
   codes: {

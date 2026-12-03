@@ -10,6 +10,13 @@ files:
   - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,drizzle.config.ts}'
+  # pdf.js: o renderer leva o dele no bundle; o main só extrai texto, com o
+  # build legado, as fontes padrão e os cmaps. O resto (viewer, tipos, build
+  # moderno, mapas de fonte) e o canvas nativo do Node ficam fora do instalador.
+  - '!node_modules/@napi-rs/**'
+  - '!node_modules/pdfjs-dist/{web,types,build,image_decoders,wasm,iccs}/**'
+  - '!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**'
+  - '!node_modules/pdfjs-dist/**/*.map'
 asarUnpack:
   - resources/**
   - '**/*.node'
