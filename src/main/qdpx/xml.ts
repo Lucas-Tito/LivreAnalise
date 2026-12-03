@@ -6,6 +6,8 @@ import type {
   QdpxCode,
   QdpxDocument,
   QdpxNote,
+  QdpxPdfArea,
+  QdpxPdfSource,
   QdpxSet,
   QdpxProject,
   QdpxSelection,
@@ -21,8 +23,72 @@ const ARRAY_ELEMENTS = new Set([
   'Coding',
   'User',
   'Note',
-  'NoteRef'
+  'NoteRef',
+  'PDFSource',
+  'PDFSelection'
 ])
+
+function codingNodes(codeGuids: string[]): object {
+  return codeGuids.length > 0
+    ? {
+        Coding: codeGuids.map((codeGuid) => ({
+          '@_guid': uuid(),
+          CodeRef: { '@_targetGUID': codeGuid }
+        }))
+      }
+    : {}
+}
+
+function noteRefNodes(noteGuids: string[]): object {
+  return noteGuids.length > 0
+    ? { NoteRef: noteGuids.map((guid) => ({ '@_targetGUID': guid })) }
+    : {}
+}
+
+function plainTextSelectionNode(sel: QdpxSelection): object {
+  return {
+    '@_guid': sel.guid,
+    ...(sel.name ? { '@_name': sel.name } : {}),
+    '@_startPosition': String(sel.startPosition),
+    '@_endPosition': String(sel.endPosition),
+    ...codingNodes(sel.codeGuids ?? []),
+    ...noteRefNodes(sel.noteGuids ?? [])
+  }
+}
+
+// Ordem do XSD no PDFSource: PDFSelection*, Representation?, Coding*, NoteRef*.
+function pdfSourceNode(src: QdpxPdfSource): object {
+  const rep = src.representation
+  return {
+    '@_guid': src.guid,
+    '@_name': src.name,
+    '@_path': `internal://${src.guid}.pdf`,
+    ...(src.areas.length > 0
+      ? {
+          PDFSelection: src.areas.map((a: QdpxPdfArea) => ({
+            '@_guid': a.guid,
+            ...(a.name ? { '@_name': a.name } : {}),
+            '@_page': String(a.page),
+            '@_firstX': String(a.firstX),
+            '@_firstY': String(a.firstY),
+            '@_secondX': String(a.secondX),
+            '@_secondY': String(a.secondY),
+            ...codingNodes(a.codeGuids),
+            ...noteRefNodes(a.noteGuids)
+          }))
+        }
+      : {}),
+    Representation: {
+      '@_guid': rep.guid,
+      '@_name': `Representation_for_${src.name}`,
+      '@_plainTextPath': `internal://${rep.guid}.txt`,
+      ...(rep.selections.length > 0
+        ? { PlainTextSelection: rep.selections.map(plainTextSelectionNode) }
+        : {})
+    },
+    ...noteRefNodes(src.noteGuids)
+  }
+}
 
 interface XmlCodeNode {
   '@_guid': string
@@ -76,40 +142,18 @@ export function buildQde(project: QdpxProject): string {
             }
           }
         : {}),
-      ...(project.documents.length > 0
+      ...(project.documents.length > 0 || (project.pdfSources ?? []).length > 0
         ? {
             Sources: {
+              ...((project.pdfSources ?? []).length > 0
+                ? { PDFSource: (project.pdfSources ?? []).map(pdfSourceNode) }
+                : {}),
               TextSource: project.documents.map((doc) => ({
                 '@_guid': doc.guid,
                 '@_name': doc.name,
                 '@_plainTextPath': `internal://${doc.guid}.txt`,
                 ...(doc.selections.length > 0
-                  ? {
-                      PlainTextSelection: doc.selections.map((sel) => {
-                        const noteGuids = sel.noteGuids ?? []
-                        const codeGuids = sel.codeGuids ?? []
-                        return {
-                          '@_guid': sel.guid,
-                          '@_startPosition': String(sel.startPosition),
-                          '@_endPosition': String(sel.endPosition),
-                          ...(codeGuids.length > 0
-                            ? {
-                                Coding: codeGuids.map((codeGuid) => ({
-                                  '@_guid': uuid(),
-                                  CodeRef: { '@_targetGUID': codeGuid }
-                                }))
-                              }
-                            : {}),
-                          ...(noteGuids.length > 0
-                            ? {
-                                NoteRef: noteGuids.map((guid) => ({
-                                  '@_targetGUID': guid
-                                }))
-                              }
-                            : {})
-                        }
-                      })
-                    }
+                  ? { PlainTextSelection: doc.selections.map(plainTextSelectionNode) }
                   : {}),
                 ...((doc.noteGuids ?? []).length > 0
                   ? {
@@ -264,6 +308,58 @@ export function parseQde(xml: string): ParseResult {
     }
   )
 
+  const parseSelections = (node: any): QdpxSelection[] =>
+    asArray<any>(node?.PlainTextSelection).map((sel) => ({
+      guid: sel['@_guid'],
+      name: typeof sel['@_name'] === 'string' ? sel['@_name'] : null,
+      startPosition: Number(sel['@_startPosition']),
+      endPosition: Number(sel['@_endPosition']),
+      codeGuids: asArray<any>(sel.Coding)
+        .map((coding) => coding.CodeRef?.['@_targetGUID'])
+        .filter(Boolean),
+      noteGuids: asArray<any>(sel.NoteRef)
+        .map((ref) => ref['@_targetGUID'])
+        .filter(Boolean)
+    }))
+
+  // O texto da representação e os bytes do PDF vêm dos arquivos do .qdpx,
+  // que o deserialize lê pelas chaves guardadas aqui.
+  const pdfSources: QdpxPdfSource[] = asArray<any>(project.Sources?.PDFSource).map((source) => {
+    const guid = source['@_guid']
+    if (source['@_path']) sourcePaths.set(`pdf:${guid}`, source['@_path'])
+    const rep = source.Representation
+    const repGuid = rep?.['@_guid'] ?? uuid()
+    if (rep?.['@_plainTextPath']) sourcePaths.set(`pdfrep:${guid}`, rep['@_plainTextPath'])
+    return {
+      guid,
+      name: source['@_name'] ?? 'Documento',
+      data: null,
+      representation: {
+        guid: repGuid,
+        plainText: typeof rep?.PlainTextContent === 'string' ? rep.PlainTextContent : '',
+        selections: parseSelections(rep)
+      },
+      areas: asArray<any>(source.PDFSelection).map((a) => ({
+        guid: a['@_guid'],
+        name: typeof a['@_name'] === 'string' ? a['@_name'] : null,
+        page: Number(a['@_page']),
+        firstX: Number(a['@_firstX']),
+        firstY: Number(a['@_firstY']),
+        secondX: Number(a['@_secondX']),
+        secondY: Number(a['@_secondY']),
+        codeGuids: asArray<any>(a.Coding)
+          .map((coding) => coding.CodeRef?.['@_targetGUID'])
+          .filter(Boolean),
+        noteGuids: asArray<any>(a.NoteRef)
+          .map((ref) => ref['@_targetGUID'])
+          .filter(Boolean)
+      })),
+      noteGuids: asArray<any>(source.NoteRef)
+        .map((ref: any) => ref['@_targetGUID'])
+        .filter(Boolean)
+    }
+  })
+
   let memosRtf = 0
   const notes: QdpxNote[] = asArray<any>(project.Notes?.Note).map((note) => {
     const guid = note['@_guid']
@@ -299,12 +395,12 @@ export function parseQde(xml: string): ParseResult {
   for (const key of ['Links', 'Cases', 'Variables', 'Graphs']) {
     if (project[key]) skipped.push(key)
   }
-  for (const key of ['PDFSource', 'AudioSource', 'VideoSource', 'PictureSource']) {
+  for (const key of ['AudioSource', 'VideoSource', 'PictureSource']) {
     if (project.Sources?.[key]) skipped.push(key)
   }
 
   return {
-    project: { name: project['@_name'] ?? 'Projeto', users, codes, groups, documents, notes, projectNoteGuids },
+    project: { name: project['@_name'] ?? 'Projeto', users, codes, groups, documents, pdfSources, notes, projectNoteGuids },
     skipped,
     sourcePaths
   }

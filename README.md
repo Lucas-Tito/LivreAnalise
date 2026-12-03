@@ -71,8 +71,7 @@ e busca (`Ctrl+F`).
   codificar: não há texto para selecionar.
 - **PDF com senha** não é importado. Remova a senha antes, por exemplo imprimindo para
   PDF.
-- **No `.qdpx`**, por enquanto o PDF sai como o texto extraído dele, com as citações e as
-  notas; o arquivo PDF em si ainda não vai junto.
+- **No `.qdpx`** o PDF vai inteiro, com as citações e as notas (veja abaixo).
 
 Os PDFs são lidos com o [pdf.js](https://github.com/mozilla/pdf.js), da Mozilla, o mesmo
 leitor do Firefox.
@@ -118,9 +117,21 @@ O mapeamento é direto nos dois sentidos:
 | categoria | `Code` aninhado |
 | grupo | `Set` + `MemberCode` |
 | citação | `PlainTextSelection` + `Coding` |
+| documento PDF | `PDFSource` com o arquivo e a `Representation` em texto |
+| citação num PDF | `PlainTextSelection` na `Representation` + um `PDFSelection` por página |
 
 A hierarquia de códigos para em dois níveis, igual ao ATLAS.ti, que também só oferece
 código dentro de código.
+
+No PDF, o LivreAnalise segue o que o ATLAS.ti grava: cada citação sai como posição no
+texto do PDF e também como retângulo na página, com o mesmo identificador. A citação
+que atravessa páginas vira um retângulo por página, porque o formato não aceita
+retângulo em mais de uma.
+
+Ao importar, as citações de texto são localizadas pelo conteúdo. Cada programa extrai o
+texto do PDF com quebras de linha e espaços diferentes, então as posições do outro
+programa não servem direto. Citação por área (um retângulo sem texto, como uma figura)
+ainda não é importada e aparece no relatório.
 
 ### Transcrição
 

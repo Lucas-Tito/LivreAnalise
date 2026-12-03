@@ -1,6 +1,7 @@
 import { createRequire } from 'module'
 import { dirname, join, sep } from 'path'
 import { layoutPdfText, onlyTextItems, pdfHasText } from '@shared/pdfText'
+import type { PdfGeometryPage } from '../qdpx/pdfSelections'
 
 export interface ExtractedPdf {
   text: string
@@ -26,11 +27,9 @@ function pdfjsAssetDir(name: string): string {
   return join(root, name) + sep
 }
 
-/**
- * Extrai o texto de um PDF com a regra de `@shared/pdfText`, a mesma que o
- * leitor usa para achar cada citação na página.
- */
-export async function extractPdf(data: Uint8Array): Promise<ExtractedPdf> {
+type PdfjsDoc = Awaited<ReturnType<typeof import('pdfjs-dist/legacy/build/pdf.mjs')['getDocument']>['promise']>
+
+async function openPdf(data: Uint8Array): Promise<PdfjsDoc> {
   // O pdf.js cria um DOMMatrix ao carregar, pensando em desenhar páginas. No
   // Node ele viria do @napi-rs/canvas, um binário de 30 MB que o instalador
   // não leva: aqui só se extrai texto, que não usa a matriz (o texto sai
@@ -48,24 +47,49 @@ export async function extractPdf(data: Uint8Array): Promise<ExtractedPdf> {
     isEvalSupported: false,
     verbosity: 0
   })
-  let doc: Awaited<typeof task.promise>
   try {
-    doc = await task.promise
+    return await task.promise
   } catch (err) {
     if ((err as Error)?.name === 'PasswordException') throw new PdfPasswordError()
     throw err
   }
+}
+
+/**
+ * Itens de texto de cada página, com a posição deles: o mesmo material do
+ * texto do documento, mais a geometria para desenhar retângulos (o
+ * PDFSelection que o .qdpx leva).
+ */
+export async function extractPdfGeometry(data: Uint8Array): Promise<PdfGeometryPage[]> {
+  const doc = await openPdf(data)
   try {
-    const pages = []
+    const pages: PdfGeometryPage[] = []
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p)
       const content = await page.getTextContent()
-      pages.push(onlyTextItems(content.items))
+      pages.push({
+        view: [...page.view],
+        items: onlyTextItems(content.items).map((i) => ({
+          str: i.str,
+          hasEOL: i.hasEOL,
+          transform: [...(i as { transform: number[] }).transform],
+          width: (i as { width: number }).width
+        }))
+      })
       page.cleanup()
     }
-    const { text } = layoutPdfText(pages)
-    return { text, pageCount: doc.numPages, hasText: pdfHasText(text) }
+    return pages
   } finally {
     await doc.destroy()
   }
+}
+
+/**
+ * Extrai o texto de um PDF com a regra de `@shared/pdfText`, a mesma que o
+ * leitor usa para achar cada citação na página.
+ */
+export async function extractPdf(data: Uint8Array): Promise<ExtractedPdf> {
+  const pages = await extractPdfGeometry(data)
+  const { text } = layoutPdfText(pages.map((p) => p.items))
+  return { text, pageCount: pages.length, hasText: pdfHasText(text) }
 }
