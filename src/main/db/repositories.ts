@@ -414,6 +414,7 @@ export function listCodes(): CodeWithCount[] {
       color: codes.color,
       description: codes.description,
       parentId: codes.parentId,
+      isCategory: codes.isCategory,
       sortOrder: codes.sortOrder,
       createdAt: codes.createdAt,
       usageCount: sql<number>`cast(count(${codings.id}) as integer)`
@@ -434,13 +435,40 @@ function getCode(id: number): Code {
   return db.select().from(codes).where(eq(codes.id, id)).get() as Code
 }
 
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0]
+
+/**
+ * Categoria que perdeu o último filho volta a ser código. Só passa por aqui
+ * quem perdeu filho: categoria criada vazia continua categoria. Devolve as que
+ * voltaram, para o desfazer marcá-las de novo antes de devolver os filhos.
+ */
+function revertEmptiedCategories(tx: Tx, parentIds: Array<number | null | undefined>): number[] {
+  const reverted: number[] = []
+  for (const id of new Set(parentIds)) {
+    if (id == null) continue
+    const parent = tx.select({ isCategory: codes.isCategory }).from(codes).where(eq(codes.id, id)).get()
+    if (!parent?.isCategory) continue
+    if (tx.select({ id: codes.id }).from(codes).where(eq(codes.parentId, id)).get()) continue
+    tx.update(codes).set({ isCategory: false }).where(eq(codes.id, id)).run()
+    reverted.push(id)
+  }
+  return reverted
+}
+
+function markCategories(tx: Tx, ids: number[]): void {
+  for (const id of ids) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, id)).run()
+}
+
 export function createCode(input: CreateCodeInput): Code {
   const db = getDb()
+  let parentWasCategory = false
+  if (input.isCategory && input.parentId != null) throw new Error('Uma categoria deve ficar no 1º nível.')
   if (input.parentId != null) {
     const all = db.select().from(codes).all() as Code[]
     const byId = new Map(all.map((c) => [c.id, c]))
     const target = byId.get(input.parentId)
     if (!target) throw new Error('Categoria de destino não encontrada.')
+    parentWasCategory = target.isCategory ?? false
     if (target.parentId != null) {
       throw new Error('O destino precisa ser uma categoria de 1º nível (sem criar 3º nível).')
     }
@@ -453,27 +481,41 @@ export function createCode(input: CreateCodeInput): Code {
     siblings
       .filter((c) => c.parentId === (input.parentId ?? null))
       .reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1
-  const res = db
-    .insert(codes)
-    .values({
+  const res = db.transaction((tx) => {
+    if (input.parentId != null) {
+      tx.update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
+    }
+    return tx.insert(codes).values({
       guid,
       name: input.name,
       color: input.color,
       description: input.description ?? null,
       parentId: input.parentId ?? null,
+      isCategory: input.isCategory ?? false,
       sortOrder: nextOrder
     })
     .run()
+  })
   touchProject()
   const created = getCode(Number(res.lastInsertRowid))
   pushHistory({
-    label: `criar código "${created.name}"`,
+    label: `criar ${created.isCategory ? 'categoria' : 'código'} "${created.name}"`,
     undo: () => {
-      getDb().delete(codes).where(eq(codes.id, created.id)).run()
+      getDb().transaction((tx) => {
+        tx.delete(codes).where(eq(codes.id, created.id)).run()
+        if (created.parentId != null && !parentWasCategory) {
+          tx.update(codes).set({ isCategory: false }).where(eq(codes.id, created.parentId)).run()
+        }
+      })
       touchProject()
     },
     redo: () => {
-      getDb().insert(codes).values(created).onConflictDoNothing().run()
+      getDb().transaction((tx) => {
+        if (created.parentId != null) {
+          tx.update(codes).set({ isCategory: true }).where(eq(codes.id, created.parentId)).run()
+        }
+        tx.insert(codes).values(created).onConflictDoNothing().run()
+      })
       touchProject()
     }
   })
@@ -482,12 +524,14 @@ export function createCode(input: CreateCodeInput): Code {
 
 export function updateCode(input: UpdateCodeInput): void {
   const db = getDb()
+  let parentWasCategory = false
   if (input.parentId !== undefined) {
     const all = db.select().from(codes).all() as Code[]
     validateParentChange(all, input.id, input.parentId)
+    parentWasCategory = all.find((c) => c.id === input.parentId)?.isCategory ?? false
   }
   const before = getCode(input.id)
-  if (!before) return
+  if (!before) throw new Error('Código não encontrado.')
   const patch: Record<string, unknown> = {}
   if (input.name !== undefined) patch.name = input.name
   if (input.color !== undefined) patch.color = input.color
@@ -499,7 +543,13 @@ export function updateCode(input: UpdateCodeInput): void {
     ([k, v]) => (before as unknown as Record<string, unknown>)[k] === v
   )
   if (unchanged) return
-  db.update(codes).set(patch).where(eq(codes.id, input.id)).run()
+  const leftParent = input.parentId !== undefined && input.parentId !== before.parentId ? before.parentId : null
+  let emptied: number[] = []
+  db.transaction((tx) => {
+    if (input.parentId != null) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
+    tx.update(codes).set(patch).where(eq(codes.id, input.id)).run()
+    emptied = revertEmptiedCategories(tx, [leftParent])
+  })
   touchProject()
   const after = getCode(input.id)
   const beforeSnap = { ...before }
@@ -512,6 +562,7 @@ export function updateCode(input: UpdateCodeInput): void {
         : `mover "${after.name}"`
       : `editar código "${after.name}"`,
     undo: () => {
+      getDb().transaction((tx) => markCategories(tx, emptied))
       getDb().update(codes).set({
         name: beforeSnap.name,
         color: beforeSnap.color,
@@ -519,9 +570,13 @@ export function updateCode(input: UpdateCodeInput): void {
         parentId: beforeSnap.parentId,
         sortOrder: beforeSnap.sortOrder
       }).where(eq(codes.id, beforeSnap.id)).run()
+      if (input.parentId != null && !parentWasCategory) {
+        getDb().update(codes).set({ isCategory: false }).where(eq(codes.id, input.parentId)).run()
+      }
       touchProject()
     },
     redo: () => {
+      if (input.parentId != null) getDb().update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
       getDb().update(codes).set({
         name: afterSnap.name,
         color: afterSnap.color,
@@ -529,6 +584,7 @@ export function updateCode(input: UpdateCodeInput): void {
         parentId: afterSnap.parentId,
         sortOrder: afterSnap.sortOrder
       }).where(eq(codes.id, afterSnap.id)).run()
+      getDb().transaction((tx) => revertEmptiedCategories(tx, [leftParent]))
       touchProject()
     }
   })
@@ -562,6 +618,7 @@ export function moveCodes(input: MoveCodesInput): void {
     input.anchorId,
     input.position
   )
+  const parentWasCategory = all.find((c) => c.id === input.parentId)?.isCategory ?? false
 
   // Um sort_order novo para todos os irmãos do destino: é o que faz a lista
   // obedecer à ordem escolhida no arrasto em vez de ao alfabeto.
@@ -571,7 +628,10 @@ export function moveCodes(input: MoveCodesInput): void {
       before.set(c.id, { parentId: c.parentId, sortOrder: c.sortOrder })
     }
   }
+  const leftParents = all.filter((c) => unique.includes(c.id) && c.parentId !== input.parentId).map((c) => c.parentId)
+  let emptied: number[] = []
   db.transaction((tx) => {
+    if (input.parentId != null) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
     ordered.forEach((code, position) => {
       if (unique.includes(code.id)) {
         tx.update(codes)
@@ -585,6 +645,7 @@ export function moveCodes(input: MoveCodesInput): void {
           .run()
       }
     })
+    emptied = revertEmptiedCategories(tx, leftParents)
   })
   touchProject()
   const snapshot = [...before.entries()]
@@ -595,11 +656,15 @@ export function moveCodes(input: MoveCodesInput): void {
     undo: () => {
       const db2 = getDb()
       db2.transaction((tx) => {
+        markCategories(tx, emptied)
         for (const [id, prev] of snapshot) {
           tx.update(codes)
             .set({ parentId: prev.parentId, sortOrder: prev.sortOrder })
             .where(eq(codes.id, id))
             .run()
+        }
+        if (afterParent != null && !parentWasCategory) {
+          tx.update(codes).set({ isCategory: false }).where(eq(codes.id, afterParent)).run()
         }
       })
       touchProject()
@@ -607,6 +672,7 @@ export function moveCodes(input: MoveCodesInput): void {
     redo: () => {
       const db2 = getDb()
       db2.transaction((tx) => {
+        if (afterParent != null) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, afterParent)).run()
         ordered.forEach((code, position) => {
           if (unique.includes(code.id)) {
             tx.update(codes)
@@ -620,6 +686,7 @@ export function moveCodes(input: MoveCodesInput): void {
               .run()
           }
         })
+        revertEmptiedCategories(tx, leftParents)
       })
       touchProject()
     }
@@ -628,14 +695,14 @@ export function moveCodes(input: MoveCodesInput): void {
 
 // Ação composta atômica: criar grupo + reparentar o código de origem.
 // Um único comando no histórico (desfazer remove o grupo e restaura o pai).
-export function createGroupCode(name: string, color: string, codeId: number): Code {
+export function createGroupCode(name: string, color: string, codeId: number, collectionId?: number): Code {
   const all = getDb().select().from(codes).all() as Code[]
   const origin = all.find((c) => c.id === codeId)
   if (!origin) throw new Error('Código de origem não encontrado.')
-  if (origin.parentId != null || all.some((c) => c.parentId === codeId)) {
+  if (origin.parentId != null || origin.isCategory || all.some((c) => c.parentId === codeId)) {
     throw new Error('Só um código solto sem filhos pode virar categoria.')
   }
-  return createGroupFromCodes(name, color, [codeId])
+  return createGroupFromCodes(name, color, [codeId], collectionId)
 }
 
 // Mesmo comando, com vários códigos: é o "unir códigos em um grupo" do arrasto.
@@ -643,7 +710,8 @@ export function createGroupCode(name: string, color: string, codeId: number): Co
 export function createGroupFromCodes(
   name: string,
   color: string,
-  codeIds: number[]
+  codeIds: number[],
+  collectionId?: number
 ): Code {
   const db = getDb()
   const unique = [...new Set(codeIds)]
@@ -652,7 +720,7 @@ export function createGroupFromCodes(
   const members = unique.map((id) => {
     const code = all.find((c) => c.id === id)
     if (!code) throw new Error('Código não encontrado.')
-    if (all.some((c) => c.parentId === id)) {
+    if (code.isCategory || all.some((c) => c.parentId === id)) {
       throw new Error(`"${code.name}" já é uma categoria e não pode entrar em outra.`)
     }
     return code
@@ -667,22 +735,27 @@ export function createGroupFromCodes(
       ? Math.min(...naRaiz.map((m) => m.sortOrder))
       : all.filter((c) => c.parentId === null).reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1
   let group!: Code
+  let emptied: number[] = []
   db.transaction((tx) => {
     const res = tx
       .insert(codes)
-      .values({ guid, name, color, description: null, parentId: null, sortOrder })
+      .values({ guid, name, color, description: null, parentId: null, isCategory: true, sortOrder })
       .run()
     group = tx
       .select()
       .from(codes)
       .where(eq(codes.id, Number(res.lastInsertRowid)))
       .get() as Code
+    if (collectionId != null) {
+      tx.insert(collectionMembers).values({ collectionId, codeId: group.id }).run()
+    }
     members.forEach((member, position) => {
       tx.update(codes)
         .set({ parentId: group.id, sortOrder: position })
         .where(eq(codes.id, member.id))
         .run()
     })
+    emptied = revertEmptiedCategories(tx, members.map((m) => m.parentId))
   })
   touchProject()
   const groupSnap = { ...group }
@@ -693,6 +766,7 @@ export function createGroupFromCodes(
     undo: () => {
       const db2 = getDb()
       db2.transaction((tx) => {
+        markCategories(tx, emptied)
         ids.forEach((id, index) => {
           tx.update(codes).set(previous[index]).where(eq(codes.id, id)).run()
         })
@@ -704,12 +778,16 @@ export function createGroupFromCodes(
       const db2 = getDb()
       db2.transaction((tx) => {
         tx.insert(codes).values(groupSnap).onConflictDoNothing().run()
+        if (collectionId != null) {
+          tx.insert(collectionMembers).values({ collectionId, codeId: groupSnap.id }).run()
+        }
         ids.forEach((id, position) => {
           tx.update(codes)
             .set({ parentId: groupSnap.id, sortOrder: position })
             .where(eq(codes.id, id))
             .run()
         })
+        revertEmptiedCategories(tx, previous.map((p) => p.parentId))
       })
       touchProject()
     }
@@ -736,7 +814,12 @@ export function deleteCode(id: number): void {
   const codingRows = (db.select().from(codings).all() as Array<typeof codings.$inferSelect>).filter((r) => doomed.has(r.codeId))
   const memberRows = (db.select().from(collectionMembers).all() as Array<typeof collectionMembers.$inferSelect>).filter((r) => doomed.has(r.codeId))
   const deletedName = all.find((c) => c.id === id)?.name ?? ''
-  db.delete(codes).where(eq(codes.id, id)).run()
+  const parentId = all.find((c) => c.id === id)?.parentId ?? null
+  let emptied: number[] = []
+  db.transaction((tx) => {
+    tx.delete(codes).where(eq(codes.id, id)).run()
+    emptied = revertEmptiedCategories(tx, [parentId])
+  })
   touchProject()
   pushHistory({
     label: `excluir código "${deletedName}"`,
@@ -755,6 +838,7 @@ export function deleteCode(id: number): void {
           }
           return d
         }
+        markCategories(tx, emptied)
         const ordered = [...codeRows].sort((a, b) => depthOf(a.id) - depthOf(b.id))
         for (const r of ordered) tx.insert(codes).values(r).onConflictDoNothing().run()
         for (const r of codingRows) tx.insert(codings).values(r).onConflictDoNothing().run()
@@ -763,7 +847,10 @@ export function deleteCode(id: number): void {
       touchProject()
     },
     redo: () => {
-      getDb().delete(codes).where(eq(codes.id, id)).run()
+      getDb().transaction((tx) => {
+        tx.delete(codes).where(eq(codes.id, id)).run()
+        revertEmptiedCategories(tx, [parentId])
+      })
       touchProject()
     }
   })
@@ -824,6 +911,7 @@ export function updateCollection(input: UpdateCollectionInput): void {
   if (input.description !== undefined) patch.description = input.description
   if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder
   if (Object.keys(patch).length === 0) return
+  if (Object.entries(patch).every(([key, value]) => (before as unknown as Record<string, unknown>)[key] === value)) return
   db.update(collections).set(patch).where(eq(collections.id, input.id)).run()
   touchProject()
   const after = getCollection(input.id)
@@ -889,24 +977,42 @@ export function listAllCollectionMembers(): CollectionMember[] {
 }
 
 export function addCollectionMember(collectionId: number, codeId: number): void {
+  addCollectionMembers(collectionId, [codeId])
+}
+
+export function addCollectionMembers(collectionId: number, codeIds: number[]): void {
   const db = getDb()
-  const res = db.insert(collectionMembers)
-    .values({ collectionId, codeId })
-    .onConflictDoNothing()
-    .run()
-  touchProject()
-  if (res.changes === 0) return
+  const members = db.transaction(() => {
+    const added: CollectionMember[] = []
+    for (const codeId of new Set(codeIds)) {
+      const member = { collectionId, codeId }
+      if (db.insert(collectionMembers).values(member).onConflictDoNothing().run().changes) {
+        added.push(member)
+      }
+    }
+    if (added.length > 0) touchProject()
+    return added
+  })
+  if (members.length === 0) return
   pushHistory({
-    label: `adicionar ao grupo`,
+    label: 'adicionar ao grupo',
     undo: () => {
-      getDb().delete(collectionMembers).where(
-        and(eq(collectionMembers.collectionId, collectionId), eq(collectionMembers.codeId, codeId))
-      ).run()
-      touchProject()
+      const current = getDb()
+      current.transaction(() => {
+        for (const { codeId } of members) {
+          current.delete(collectionMembers).where(
+            and(eq(collectionMembers.collectionId, collectionId), eq(collectionMembers.codeId, codeId))
+          ).run()
+        }
+        touchProject()
+      })
     },
     redo: () => {
-      getDb().insert(collectionMembers).values({ collectionId, codeId }).onConflictDoNothing().run()
-      touchProject()
+      const current = getDb()
+      current.transaction(() => {
+        for (const member of members) current.insert(collectionMembers).values(member).onConflictDoNothing().run()
+        touchProject()
+      })
     }
   })
 }
@@ -992,8 +1098,14 @@ function getCoding(id: number): Coding {
 }
 
 export function createCoding(input: CreateCodingInput): Coding {
-  if (input.area) return createAreaCoding(input, input.area)
+  // vale para texto e para área: a checagem vem antes de escolher o caminho
   const db = getDb()
+  const code = getCode(input.codeId)
+  if (!code) throw new Error('Código não encontrado.')
+  if (code.isCategory || db.select({ id: codes.id }).from(codes).where(eq(codes.parentId, input.codeId)).get()) {
+    throw new Error('Categorias não recebem citações. Escolha um código dentro da categoria.')
+  }
+  if (input.area) return createAreaCoding(input, input.area)
   const beforeRows = (db.select().from(codings).where(
     and(eq(codings.documentId, input.documentId), eq(codings.codeId, input.codeId))
   ).all() as Array<typeof codings.$inferSelect>)

@@ -50,16 +50,25 @@ function contagem(codings: Coding[]): Map<number, number> {
   return total
 }
 
+// A Descrição de código, categoria e grupo vai logo abaixo do nome: é o que
+// diz à IA o que cada um significa na análise.
+function linhaDaDescricao(descricao: string | null | undefined): string | null {
+  const texto = descricao?.trim()
+  return texto ? `Descrição: ${sanearNota(texto)}` : null
+}
+
 function linhaDoCodigo(
   node: CodeNode,
   usos: Map<number, number>,
   nivel: number
 ): string[] {
   const recuo = '  '.repeat(nivel)
-  const categoria = node.children.length > 0
+  const categoria = node.code.isCategory || node.children.length > 0
   const uso = usos.get(node.code.id) ?? 0
   const sufixo = categoria ? ' (categoria)' : uso > 0 ? ` — ${uso} citações` : ''
   const linhas = [`${recuo}- ${node.code.name}${sufixo}`]
+  const descricao = linhaDaDescricao(node.code.description)
+  if (descricao) linhas.push(`${recuo}  ${descricao}`)
   for (const filho of node.children) {
     linhas.push(...linhaDoCodigo(filho, usos, nivel + 1))
   }
@@ -78,6 +87,8 @@ export function buildStructureSection(
 
   for (const grupo of arvore.collections) {
     linhas.push(`### Grupo: ${grupo.collection.name}`)
+    const descricao = linhaDaDescricao(grupo.collection.description)
+    if (descricao) linhas.push(descricao)
     if (grupo.children.length === 0) linhas.push('_(vazio)_')
     for (const filho of grupo.children) linhas.push(...linhaDoCodigo(filho, usos, 0))
     linhas.push('')
@@ -393,8 +404,8 @@ Em Node:    new Database("CAMINHO", { readonly: true })
 
 Três regras do modelo que o esquema não deixa óbvias:
 
-1. "categoria" não é tabela: é um código que tem filhos (codes.parent_id
-   apontando para ele). O código-folha é o único que recebe citação.
+1. "categoria" não é tabela: é um código marcado por codes.is_category ou que
+   tem filhos (codes.parent_id apontando para ele). Categorias não recebem citação.
 2. "grupo" é a tabela code_groups, e code_group_members liga grupo a código.
 3. A citação é posição de caractere no texto do documento. O trecho sai com:
    substr(d.plain_text, c.start_pos + 1, c.end_pos - c.start_pos)

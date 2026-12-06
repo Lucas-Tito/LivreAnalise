@@ -83,13 +83,17 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
         name: code.name,
         color: code.color ?? '#2563eb',
         description: code.description ?? null,
-        parentId
+        parentId,
+        isCategory: parentId == null && code.isCodable === false,
+        sortOrder: report.codes
       })
       .run()
     codeIdByGuid.set(code.guid, Number(res.lastInsertRowid))
     depthByGuid.set(code.guid, depth)
     report.codes += 1
   }
+  // Pais importados também precisam continuar categorias se perderem os filhos.
+  db.$client.exec('UPDATE codes SET is_category = 1 WHERE id IN (SELECT parent_id FROM codes WHERE parent_id IS NOT NULL)')
 
   for (const set of parsed.project.groups) {
     const res = db
@@ -228,7 +232,7 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
     }
     // O export rebaixa nota detached para NoteRef de documento guardando o
     // trecho original em Description: preserva como anchorText no roundtrip.
-    const anchorText = status === 'detached' || scope === 'document'
+    const anchorText = status === 'detached' || scope !== 'excerpt'
       ? (found.description ?? null)
       : null
     const res = db.insert(notes)
