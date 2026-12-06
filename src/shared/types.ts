@@ -23,7 +23,7 @@ export interface RecentProjectWithStats extends RecentProject {
   stats: ProjectStats | null
 }
 
-export type DocumentFormat = 'txt' | 'docx'
+export type DocumentFormat = 'txt' | 'docx' | 'pdf'
 
 export interface DocumentRecord {
   id: number
@@ -46,6 +46,7 @@ export interface Code {
   color: string
   description: string | null
   parentId: number | null
+  isCategory?: boolean
   sortOrder: number
   createdAt: string
 }
@@ -67,6 +68,26 @@ export interface CollectionMember {
   codeId: number
 }
 
+/**
+ * Retângulo numa página de PDF: a citação (ou nota) por área, para figura,
+ * tabela ou página digitalizada. Coordenadas em pontos do PDF a partir do
+ * canto inferior esquerdo da página, como o PDFSelection do .qdpx, com
+ * x1 < x2 e y1 < y2.
+ *
+ * Quem tem área não tem trecho de texto: `startPos` e `endPos` ficam iguais,
+ * numa âncora que só serve para ordenar (o primeiro caractere coberto, ou o
+ * começo da página). O texto coberto não é guardado: numa figura ele costuma
+ * ser lixo, então a área se mostra sempre como "área, página N".
+ */
+export interface PageArea {
+  /** Página, contada do zero. */
+  page: number
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
 export interface Coding {
   id: number
   guid: string
@@ -74,6 +95,7 @@ export interface Coding {
   codeId: number
   startPos: number
   endPos: number
+  area: PageArea | null
   createdAt: string
 }
 
@@ -88,6 +110,7 @@ export interface CreateCodeInput {
   color: string
   description?: string | null
   parentId?: number | null
+  isCategory?: boolean
 }
 
 export interface UpdateCodeInput {
@@ -112,6 +135,7 @@ export interface CreateGroupInput {
   name: string
   color: string
   codeId: number
+  collectionId?: number
 }
 
 // União de vários códigos em um grupo novo (arrastar um sobre o outro).
@@ -119,6 +143,7 @@ export interface CreateGroupFromCodesInput {
   name: string
   color: string
   codeIds: number[]
+  collectionId?: number
 }
 
 export interface CreateCollectionInput {
@@ -138,12 +163,15 @@ export interface CreateCodingInput {
   codeId: number
   startPos: number
   endPos: number
+  area?: PageArea | null
 }
 
 export interface UpdateCodingInput {
   id: number
   startPos: number
   endPos: number
+  /** Só na citação por área: o retângulo movido ou redimensionado. */
+  area?: PageArea
 }
 
 export type NoteScope = 'project' | 'document' | 'excerpt'
@@ -161,6 +189,7 @@ export interface Note {
   endPos: number | null
   anchorStatus: NoteAnchorStatus
   anchorText: string | null
+  area: PageArea | null
   createdAt: string
   updatedAt: string
 }
@@ -172,6 +201,7 @@ export interface CreateNoteInput {
   documentId?: number | null
   startPos?: number | null
   endPos?: number | null
+  area?: PageArea | null
 }
 
 export interface UpdateNoteInput {
@@ -184,6 +214,8 @@ export interface UpdateNoteInput {
    */
   startPos?: number
   endPos?: number
+  /** Religa numa área do PDF em vez de num trecho de texto. */
+  area?: PageArea | null
 }
 
 export interface OpenProjectResult {
@@ -198,6 +230,12 @@ export interface ImportReport {
   codings: number
   notes: number
   skipped: string[]
+}
+
+export interface ImportDocumentsResult {
+  documents: DocumentRecord[]
+  /** Avisos por arquivo: o que não entrou, ou entrou com ressalva. */
+  warnings: string[]
 }
 
 export interface ExportResult {

@@ -18,7 +18,12 @@ export interface CodeDialogValue {
   description: string
 }
 
+// Código, categoria e grupo usam o mesmo diálogo de nome e Descrição. A cor
+// só aparece no código: é ele que pinta o trecho citado.
+export type CodeDialogKind = 'código' | 'categoria' | 'grupo'
+
 interface Props {
+  kind?: CodeDialogKind
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
@@ -30,6 +35,7 @@ interface Props {
 }
 
 export function CodeDialog({
+  kind = 'código',
   open,
   onOpenChange,
   title,
@@ -75,10 +81,10 @@ export function CodeDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
-              placeholder="Nome do código"
+              placeholder={`Nome ${kind === 'categoria' ? 'da' : 'do'} ${kind}`}
             />
           </div>
-          <div className="space-y-1.5">
+          {kind === 'código' && <div className="space-y-1.5">
             <label className="text-sm font-medium">Cor</label>
             <div className="flex flex-wrap gap-1.5">
               {CODE_PALETTE.map((c) => (
@@ -93,13 +99,13 @@ export function CodeDialog({
                 />
               ))}
             </div>
-          </div>
+          </div>}
           <div className="space-y-1.5">
             <label className="text-sm font-medium">Descrição</label>
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Descrição opcional do código"
+              placeholder={`Descrição opcional ${kind === 'categoria' ? 'da' : 'do'} ${kind}`}
             />
           </div>
         </div>

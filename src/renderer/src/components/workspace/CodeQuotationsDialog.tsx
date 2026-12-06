@@ -12,13 +12,14 @@ import { cn } from '@/lib/utils'
 import { casaBusca } from '@shared/busca'
 import { SearchButton, SearchField } from './SearchField'
 import type { CodeWithCount, CodingWithCode } from '@shared/types'
+import { areaLabel } from '@shared/pdfArea'
 
 interface Props {
   code: CodeWithCount | null
   onOpenChange: (open: boolean) => void
 }
 
-export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element {
+export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Props): JSX.Element {
   const [quotes, setQuotes] = useState<CodingWithCode[]>([])
   const [somenteDocumento, setSomenteDocumento] = useState(false)
   const [atual, setAtual] = useState(0)
@@ -31,6 +32,12 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
   }
   const documents = useAppStore((s) => s.documents)
   const codes = useAppStore((s) => s.codes)
+  const requestedId = requestedCode?.id
+  const code = codes.find((item) => item.id === requestedId) ?? null
+
+  useEffect(() => {
+    if (requestedId != null && code == null) onOpenChange(false)
+  }, [requestedId, code, onOpenChange])
   const currentDocument = useAppStore((s) => s.currentDocument)
   const locateOccurrence = useAppStore((s) => s.locateOccurrence)
   const listaRef = useRef<HTMLDivElement>(null)
@@ -79,9 +86,11 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
   // As setas percorrem a LISTA, não o texto: num diálogo que cobre a
   // transcrição, navegar pelo documento por baixo não mostraria nada. Abrir a
   // ocorrência é o clique (ou Enter), e aí o diálogo sai da frente.
-  const andar = (dir: 1 | -1): void => {
+  const andar = (dir: 1 | -1, moveFocus = false): void => {
     if (visiveis.length === 0) return
-    setAtual((i) => (Math.min(i, visiveis.length - 1) + dir + visiveis.length) % visiveis.length)
+    const next = (indice + dir + visiveis.length) % visiveis.length
+    setAtual(next)
+    if (moveFocus) listaRef.current?.querySelector<HTMLButtonElement>(`[data-indice="${next}"]`)?.focus()
   }
 
   useEffect(() => {
@@ -101,13 +110,15 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'ArrowDown') {
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return
+    const target = e.target as HTMLElement
+    const searching = buscaAberta && target.tagName === 'INPUT'
+    const inResults = listaRef.current?.contains(target)
+    if (!searching && !inResults) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      andar(1)
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      andar(-1)
-    } else if (e.key === 'Enter' && indice >= 0) {
+      andar(e.key === 'ArrowDown' ? 1 : -1, !!inResults)
+    } else if (searching && e.key === 'Enter' && indice >= 0) {
       e.preventDefault()
       void abrir(visiveis[indice])
     }
@@ -238,6 +249,7 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
                 data-indice={i}
                 title="Localizar no texto"
                 onClick={() => void abrir(q)}
+                onFocus={() => setAtual(i)}
                 onMouseEnter={() => setAtual(i)}
                 className={cn(
                   'block w-full rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent',
@@ -245,9 +257,10 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
                 )}
               >
                 <div className="mb-1 text-xs font-medium text-muted-foreground">
-                  {docName(q.documentId)} · {q.startPos}-{q.endPos}
+                  {docName(q.documentId)} ·{' '}
+                  {q.area ? areaLabel(q.area) : `${q.startPos}-${q.endPos}`}
                 </div>
-                <div className="line-clamp-3">{q.text}</div>
+                {q.text && <div className="line-clamp-3">{q.text}</div>}
               </button>
             ))
           )}

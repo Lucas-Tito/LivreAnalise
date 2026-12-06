@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { IPC, type Api } from '@shared/ipc'
 
 const api: Api = {
@@ -18,6 +18,9 @@ const api: Api = {
     import: () => ipcRenderer.invoke(IPC.documents.import),
     rename: (id, name) => ipcRenderer.invoke(IPC.documents.rename, id, name),
     updateText: (id, text) => ipcRenderer.invoke(IPC.documents.updateText, id, text),
+    getFile: (id) => ipcRenderer.invoke(IPC.documents.getFile, id),
+    reconcilePdfText: (id, text) =>
+      ipcRenderer.invoke(IPC.documents.reconcilePdfText, id, text),
     delete: (id) => ipcRenderer.invoke(IPC.documents.delete, id)
   },
   codes: {
@@ -39,6 +42,8 @@ const api: Api = {
     allMembers: () => ipcRenderer.invoke(IPC.collections.allMembers),
     addMember: (collectionId, codeId) =>
       ipcRenderer.invoke(IPC.collections.addMember, collectionId, codeId),
+    addMembers: (collectionId, codeIds) =>
+      ipcRenderer.invoke(IPC.collections.addMembers, collectionId, codeIds),
     removeMember: (collectionId, codeId) =>
       ipcRenderer.invoke(IPC.collections.removeMember, collectionId, codeId)
   },
@@ -103,6 +108,7 @@ const api: Api = {
     }
   },
   view: {
+    setInterfaceScale: (scale) => webFrame.setZoomFactor(scale),
     // o menu da janela precisa saber qual fonte esta ativa para marcar o radio
     notifyFont: (font: string) => ipcRenderer.send(IPC.view.fontChanged, font),
     onAction: (listener) => {

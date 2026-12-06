@@ -50,10 +50,38 @@ mas a janela aberta segue na versão antiga até você reiniciar.
 
 ### Documentos
 
-Importa `.docx`, `.txt` e outros formatos de texto para dentro do projeto. O conteúdo é
-copiado para o `.liva`, então mover ou apagar o arquivo original depois não quebra o
-projeto. O texto pode ser editado dentro do app, e as codificações existentes acompanham
-a edição em vez de se deslocarem.
+Importa `.pdf`, `.docx` e `.txt` para dentro do projeto. O conteúdo é copiado para o
+`.liva`, então mover ou apagar o arquivo original depois não quebra o projeto. O texto
+de `.docx` e `.txt` pode ser editado dentro do app, e as codificações existentes
+acompanham a edição em vez de se deslocarem.
+
+#### PDF
+
+O PDF não é convertido em texto: ele aparece como é, página por página, como num leitor
+de PDF, e você seleciona e codifica o texto por cima da página. Tem rolagem contínua,
+zoom (ajustar à largura, `Ctrl +`, `Ctrl −`, `Ctrl` + roda), ida direto para uma página
+e busca (`Ctrl+F`).
+
+- **O arquivo inteiro vai para dentro do `.liva`.** Cada versão automática do projeto é
+  uma cópia do `.liva`, então um PDF grande pesa também nas versões.
+- **A citação é uma posição no texto do PDF**, o mesmo que o REFI-QDA define. Por isso
+  contagem, busca, notas de trecho e exportação para IA funcionam igual aos outros
+  documentos. O texto do PDF não pode ser editado.
+- **Citação por área.** O botão **Área** troca a seleção de texto por um retângulo:
+  arraste sobre uma figura, uma tabela ou uma página digitalizada e aplique o código ou
+  crie uma nota, como num trecho. A área selecionada pode ser movida e redimensionada
+  pelas alças. `Esc` ou o mesmo botão voltam à seleção de texto. Na lista de citações, nas
+  notas e na exportação para IA a área aparece como "área, página N": o texto que o
+  retângulo cobre não é usado, porque numa figura ou página digitalizada ele costuma ser
+  lixo.
+- **PDF digitalizado (só imagem)** é importado e pode ser lido; como não há texto para
+  selecionar, a codificação é por área.
+- **PDF com senha** não é importado. Remova a senha antes, por exemplo imprimindo para
+  PDF.
+- **No `.qdpx`** o PDF vai inteiro, com as citações e as notas (veja abaixo).
+
+Os PDFs são lidos com o [pdf.js](https://github.com/mozilla/pdf.js), da Mozilla, o mesmo
+leitor do Firefox.
 
 ### Codificação
 
@@ -67,12 +95,12 @@ extensão de uma citação pode ser ajustada arrastando as extremidades.
 A hierarquia tem exatamente três níveis:
 
 - **código** — o átomo. É o único nível que recebe citação.
-- **categoria** — um código que contém outros códigos. Não é um campo no banco: é a
-  propriedade derivada de ter filhos. Uma categoria não pode ser aplicada a um trecho.
+- **categoria** — reúne códigos e também pode ser criada vazia. Uma categoria não
+  pode ser aplicada a um trecho.
 - **grupo** — reúne categorias e códigos, de forma transversal.
 
-Categoria e grupo nascem a partir de quem eles reúnem ("criar categoria com este
-código", "criar grupo com esta categoria"), então uma categoria nunca existe vazia.
+Categoria e grupo podem nascer vazios ou a partir de quem eles reúnem ("criar
+categoria com este código", "criar grupo com esta categoria").
 
 No código-fonte os nomes são os antigos: categoria é `group` (`groupIds`,
 `createGroupFromCodes`) e grupo é `Collection` (tabela `code_groups`).
@@ -96,9 +124,22 @@ O mapeamento é direto nos dois sentidos:
 | categoria | `Code` aninhado |
 | grupo | `Set` + `MemberCode` |
 | citação | `PlainTextSelection` + `Coding` |
+| documento PDF | `PDFSource` com o arquivo e a `Representation` em texto |
+| citação num PDF | `PlainTextSelection` na `Representation` + um `PDFSelection` por página |
+| citação por área num PDF | `PDFSelection` só, sem seleção de texto |
 
 A hierarquia de códigos para em dois níveis, igual ao ATLAS.ti, que também só oferece
 código dentro de código.
+
+No PDF, o LivreAnalise segue o que o ATLAS.ti grava: cada citação sai como posição no
+texto do PDF e também como retângulo na página, com o mesmo identificador. A citação
+que atravessa páginas vira um retângulo por página, porque o formato não aceita
+retângulo em mais de uma.
+
+Ao importar, as citações de texto são localizadas pelo conteúdo. Cada programa extrai o
+texto do PDF com quebras de linha e espaços diferentes, então as posições do outro
+programa não servem direto. Citação por área (um `PDFSelection` sem seleção de texto,
+como uma figura) entra como área, no mesmo lugar da página, com os códigos e as notas.
 
 ### Transcrição
 

@@ -13,6 +13,7 @@ import type {
   DocumentRecord,
   DocumentWithText,
   Note,
+  PageArea,
   ProjectMeta,
   RecentProjectWithStats,
   RenameProjectResult,
@@ -79,11 +80,13 @@ interface AppState {
   updateCollection: (input: UpdateCollectionInput) => Promise<void>
   deleteCollection: (id: number) => Promise<void>
   addCollectionMember: (collectionId: number, codeId: number) => Promise<void>
+  addCollectionMembers: (collectionId: number, codeIds: number[]) => Promise<void>
   removeCollectionMember: (collectionId: number, codeId: number) => Promise<void>
 
   refreshCodings: () => Promise<void>
-  addCoding: (codeId: number, startPos: number, endPos: number) => Promise<void>
-  updateCoding: (id: number, startPos: number, endPos: number) => Promise<void>
+  /** `area`: citação por área num PDF; aí `startPos` = `endPos` é só a âncora. */
+  addCoding: (codeId: number, startPos: number, endPos: number, area?: PageArea | null) => Promise<void>
+  updateCoding: (id: number, startPos: number, endPos: number, area?: PageArea) => Promise<void>
   removeCoding: (id: number) => Promise<void>
   setLastUsedCode: (id: number) => void
 
@@ -307,9 +310,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   importDocuments: async () => {
     set({ busy: true })
     try {
-      await window.api.documents.import()
+      const { warnings } = await window.api.documents.import()
       await get().refreshDocuments()
       await get().refreshHistory()
+      if (warnings.length > 0) alert(warnings.join('\n\n'))
     } finally {
       set({ busy: false })
     }
@@ -394,6 +398,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createGroup: async (input) => {
     const group = await window.api.codes.createGroup(input)
     await get().refreshCodes()
+    if (input.collectionId != null) await get().refreshCollections()
     await get().refreshHistory()
     return group
   },
@@ -402,6 +407,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createGroupFrom: async (input) => {
     const group = await window.api.codes.createGroupFrom(input)
     await get().refreshCodes()
+    if (input.collectionId != null) await get().refreshCollections()
     await get().refreshHistory()
     return group
   },
@@ -529,6 +535,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshHistory()
   },
 
+  addCollectionMembers: async (collectionId, codeIds) => {
+    await window.api.collections.addMembers(collectionId, codeIds)
+    await get().refreshCollections()
+    await get().refreshHistory()
+  },
+
   removeCollectionMember: async (collectionId, codeId) => {
     await window.api.collections.removeMember(collectionId, codeId)
     await get().refreshCollections()
@@ -544,18 +556,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ codings: await window.api.codings.listByDocument(doc.id) })
   },
 
-  addCoding: async (codeId, startPos, endPos) => {
+  addCoding: async (codeId, startPos, endPos, area) => {
     const doc = get().currentDocument
     if (!doc) return
-    await window.api.codings.create({ documentId: doc.id, codeId, startPos, endPos })
+    await window.api.codings.create({ documentId: doc.id, codeId, startPos, endPos, area })
     set({ lastUsedCodeId: codeId })
     await get().refreshCodings()
     await get().refreshCodes()
     await get().refreshHistory()
   },
 
-  updateCoding: async (id, startPos, endPos) => {
-    await window.api.codings.update({ id, startPos, endPos })
+  updateCoding: async (id, startPos, endPos, area) => {
+    await window.api.codings.update({ id, startPos, endPos, area })
     await get().refreshCodings()
     await get().refreshHistory()
   },

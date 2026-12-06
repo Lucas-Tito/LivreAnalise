@@ -186,6 +186,64 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     }
   })
 
+  it('projeto da versão 2 ganha a tabela do PDF e mantém o que tinha', () => {
+    const path = join(tempDir, 'v2.liva')
+    const raw = new Database!(path)
+    raw.exec(migrateTestDdl())
+    raw.exec(`CREATE TABLE notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT NOT NULL UNIQUE, title TEXT,
+      body TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL,
+      document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+      start_pos INTEGER, end_pos INTEGER, anchor_status TEXT NOT NULL DEFAULT 'attached',
+      anchor_text TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`)
+    raw
+      .prepare(
+        "INSERT INTO documents (guid, name, plain_text, original_format, char_count) VALUES ('g-doc', 'Doc', 'conteúdo', 'txt', 8)"
+      )
+      .run()
+    raw.pragma('user_version = 2')
+    raw.close()
+
+    db.openDatabase(path)
+
+    expect(migrate.getSchemaVersion(db.getRaw())).toBe(migrate.CURRENT_SCHEMA_VERSION)
+    expect(repos.listDocuments().map((d) => d.name)).toEqual(['Doc'])
+    const pdf = repos.createDocument({
+      name: 'Artigo',
+      plainText: 'texto do pdf',
+      originalFormat: 'pdf',
+      file: { mimeType: 'application/pdf', data: new Uint8Array([37, 80, 68, 70]) }
+    })
+    expect(repos.getDocumentFile(pdf.id)?.data).toEqual(new Uint8Array([37, 80, 68, 70]))
+  })
+
+  it('projeto da versão 3 ganha a coluna de área e o índice único só para texto', () => {
+    const path = join(tempDir, 'v3.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.pragma('user_version = 3')
+    raw.close()
+
+    db.openDatabase(path)
+
+    const r = db.getRaw()
+    expect(migrate.getSchemaVersion(r)).toBe(migrate.CURRENT_SCHEMA_VERSION)
+    const colunas = (t: string): string[] =>
+      (r.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(colunas('codings')).toContain('area')
+    expect(colunas('notes')).toContain('area')
+    const indices = (r.prepare("PRAGMA index_list('codings')").all() as Array<{ name: string }>).map((i) => i.name)
+    expect(indices).toContain('codings_unique_text_span')
+    expect(indices).not.toContain('codings_unique_span')
+    // as citações de antes continuam lá, como texto
+    expect(repos.listCodingsByDocument(1).map((c) => [c.startPos, c.endPos, c.area])).toEqual([
+      [0, 4, null],
+      [6, 10, null]
+    ])
+  })
+
   it('migra um projeto legado completo sem perder código, citação nem coleção', () => {
     const path = join(tempDir, 'completo.liva')
     const raw = new Database!(path)
@@ -204,6 +262,10 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     expect(codigos.find((c) => c.name === 'medo')?.parentId).toBe(
       codigos.find((c) => c.name === 'EMOÇÕES')?.id
     )
+    expect(codigos.find((c) => c.name === 'EMOÇÕES')?.isCategory).toBe(true)
+    // o último filho saiu: a categoria volta a ser código
+    repos.moveCodes({ ids: [codigos.find((c) => c.name === 'medo')!.id], parentId: null })
+    expect(repos.listCodes().find((c) => c.name === 'EMOÇÕES')?.isCategory).toBe(false)
     // e o contador de uso vem das citações que sobreviveram
     expect(codigos.find((c) => c.name === 'medo')?.usageCount).toBe(2)
 
@@ -271,6 +333,102 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     expect(rodou).toEqual([2])
     expect(migrate.getSchemaVersion(raw)).toBe(2)
     raw.close()
+  })
+
+  // Estrutura comparável de um banco: colunas (por nome, porque o ALTER TABLE
+  // põe a coluna nova no fim) e índices com suas colunas, unicidade e filtro.
+  function estrutura(r: InstanceType<NonNullable<typeof Database>>): unknown {
+    const tabelas = (r.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).all() as Array<{ name: string }>).map((t) => t.name)
+    return tabelas.map((t) => ({
+      tabela: t,
+      colunas: (r.prepare(`PRAGMA table_info(${t})`).all() as Array<Record<string, unknown>>)
+        .map(({ name, type, notnull, dflt_value, pk }) => ({ name, type, notnull, dflt_value, pk }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name))),
+      indices: (r.prepare(`PRAGMA index_list(${t})`).all() as Array<{ name: string; unique: number; partial: number; origin: string }>)
+        .filter((i) => i.origin === 'c')
+        .map((i) => ({
+          name: i.name,
+          unique: i.unique,
+          partial: i.partial,
+          colunas: (r.prepare(`PRAGMA index_info(${i.name})`).all() as Array<{ name: string }>).map((c) => c.name)
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    }))
+  }
+
+  function dados(r: InstanceType<NonNullable<typeof Database>>): unknown {
+    const tabelas = (r.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).all() as Array<{ name: string }>).map((t) => t.name)
+    return tabelas.map((t) => [t, r.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()])
+  }
+
+  it('projeto antigo atualizado fica com a mesma estrutura de um projeto novo', () => {
+    db.openDatabase(':memory:')
+    const novo = estrutura(db.getRaw())
+    db.closeDatabase()
+
+    const path = join(tempDir, 'antigo.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.close()
+    db.openDatabase(path)
+
+    expect(estrutura(db.getRaw())).toEqual(novo)
+  })
+
+  it('rodar todas as migrações e a conferência de novo não muda nada', () => {
+    const path = join(tempDir, 'duas-vezes.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.close()
+    db.openDatabase(path)
+    const r = db.getRaw()
+    const antes = { estrutura: estrutura(r), dados: dados(r) }
+
+    for (const m of migrate.MIGRATIONS) m.up(r)
+    expect(migrate.repairSchema(r)).toEqual([])
+
+    expect({ estrutura: estrutura(r), dados: dados(r) }).toEqual(antes)
+  })
+
+  // Caso real: o projeto foi aberto na versão de desenvolvimento do PDF (v3) e
+  // depois numa outra branch que chamava de v4 o memo. O número dizia 4, mas
+  // faltavam a área da nossa v4 e a categoria; a lista de códigos quebrava.
+  it('conserta projeto com o número de uma versão e o conteúdo de outra', () => {
+    const path = join(tempDir, 'misturado.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.exec(`CREATE TABLE notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT NOT NULL UNIQUE, title TEXT,
+      body TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL,
+      document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+      start_pos INTEGER, end_pos INTEGER, anchor_status TEXT NOT NULL DEFAULT 'attached',
+      anchor_text TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`)
+    raw.exec("ALTER TABLE codes ADD COLUMN memo TEXT NOT NULL DEFAULT ''")
+    raw.exec("ALTER TABLE code_groups ADD COLUMN memo TEXT NOT NULL DEFAULT ''")
+    raw.pragma('user_version = 4')
+    raw.close()
+
+    db.openDatabase(path)
+
+    const r = db.getRaw()
+    expect(migrate.getSchemaVersion(r)).toBe(migrate.CURRENT_SCHEMA_VERSION)
+    const colunas = (t: string): string[] =>
+      (r.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(colunas('codings')).toContain('area')
+    expect(colunas('notes')).toContain('area')
+    expect(colunas('codes')).toContain('is_category')
+    const indices = (r.prepare("PRAGMA index_list('codings')").all() as Array<{ name: string }>).map((i) => i.name)
+    expect(indices).toContain('codings_unique_text_span')
+    expect(indices).not.toContain('codings_unique_span')
+    // nada se perdeu, e a lista de códigos volta a funcionar
+    expect(repos.listCodes().map((c) => [c.name, c.isCategory])).toEqual([['EMOÇÕES', true], ['medo', false]])
+    expect(repos.listCodingsByDocument(1)).toHaveLength(2)
   })
 
   // DDL mínimo com as tabelas usadas nestes testes, sem carimbo de versão:

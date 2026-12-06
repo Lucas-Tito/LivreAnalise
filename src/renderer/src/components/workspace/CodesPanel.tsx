@@ -27,6 +27,7 @@ import {
   collectCollapsibleKeys,
   filterLibraryTree,
   groupDestinations,
+  groupIds,
   isNoopMove,
   validateParentChange,
   type CodeNode
@@ -58,6 +59,7 @@ import { SimplePromptDialog } from './SimplePromptDialog'
 import { CollectionMembersDialog } from './CollectionMembersDialog'
 import { CategoryCodesDialog } from './CategoryCodesDialog'
 import { SearchButton, SearchField } from './SearchField'
+import { ContextActions, DropdownActions, type ItemAction } from './itemActions'
 import { randomColor } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
 import type { CodeWithCount, Collection } from '@shared/types'
@@ -76,11 +78,21 @@ type DropZone = 'before' | 'inside' | 'after'
 
 interface RowHit {
   id: number
+  collectionId?: number
   zone: DropZone
   key: string
   hasChildren: boolean
   parentId: number | null
 }
+
+interface CollectionHit {
+  kind: 'collection'
+  id: number
+  key: string
+  name: string
+}
+
+type DropHit = RowHit | CollectionHit | 'root' | null
 
 // O que o arrasto vai fazer, já validado. As três intenções são distintas de
 // propósito: subir/descer de nível move o código; o centro agrupa. `noop` é
@@ -90,13 +102,16 @@ type DropIntent =
   | { kind: 'invalid' }
   | { kind: 'noop' }
   | { kind: 'root' }
+  | { kind: 'collection'; collectionId: number }
   | {
       kind: 'move'
       parentId: number | null
       anchorId: number | null
       position: 'before' | 'after' | 'end'
     }
-  | { kind: 'group'; codeIds: number[] }
+  | { kind: 'group'; codeIds: number[]; collectionId?: number }
+  // categoria no centro de outra categoria: as duas num grupo novo
+  | { kind: 'newCollection'; codeIds: number[] }
 
 // Como o destino se apresenta na lista: cada um com seu próprio visual.
 // `same` é o noop: mesma posição de inserção, mas em tom neutro.
@@ -116,6 +131,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   const updateCollection = useAppStore((s) => s.updateCollection)
   const deleteCollection = useAppStore((s) => s.deleteCollection)
   const addCollectionMember = useAppStore((s) => s.addCollectionMember)
+  const addCollectionMembers = useAppStore((s) => s.addCollectionMembers)
   const removeCollectionMember = useAppStore((s) => s.removeCollectionMember)
 
   const fullTree = useMemo(
@@ -138,10 +154,16 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     mode: 'create' | 'edit' | 'child'
     code?: CodeWithCount
   } | null>(null)
+  // Editar categoria ou grupo: nome e Descrição, no mesmo diálogo do código.
+  const [descEdit, setDescEdit] = useState<
+    | { kind: 'categoria'; code: CodeWithCount }
+    | { kind: 'grupo'; collection: Collection }
+    | null
+  >(null)
   const [prompt, setPrompt] = useState<
-    | { kind: 'renameCollection'; collection: Collection }
-    | { kind: 'renameCategory'; code: CodeWithCount }
-    | { kind: 'groupFromCode'; code: CodeWithCount }
+    | { kind: 'newGroup' }
+    | { kind: 'newCategory' }
+    | { kind: 'groupFromCode'; code: CodeWithCount; collectionId?: number }
     | { kind: 'collectionFromGroup'; code: CodeWithCount }
     | null
   >(null)
@@ -155,6 +177,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   const [moveError, setMoveError] = useState<string | null>(null)
   const [dragIds, setDragIds] = useState<number[] | null>(null)
   const [dropTarget, setDropTarget] = useState<number | null>(null)
+  const [dropCollection, setDropCollection] = useState<number | null>(null)
   const [dropPos, setDropPos] = useState<DropZone | null>(null)
   const [dropKind, setDropKind] = useState<DropKind | null>(null)
   const DEFAULT_HINT = 'Solte para mover'
@@ -163,7 +186,8 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null)
   // Códigos que o arrasto juntou; o nome do grupo só é decidido no diálogo, para
   // que cancelar não deixe nada pela metade.
-  const [groupPrompt, setGroupPrompt] = useState<number[] | null>(null)
+  const [groupPrompt, setGroupPrompt] = useState<Extract<DropIntent, { kind: 'group' }> | null>(null)
+  const [collectionPrompt, setCollectionPrompt] = useState<number[] | null>(null)
   const anchorRef = useRef<number | null>(null)
   const expandTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const expandKeyRef = useRef<string | null>(null)
@@ -185,6 +209,10 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   // estado atual sem recriá-los a cada render.
   const codesRef = useRef(codes)
   codesRef.current = codes
+  const collectionsRef = useRef(collections)
+  collectionsRef.current = collections
+  const collectionMembersRef = useRef(collectionMembers)
+  collectionMembersRef.current = collectionMembers
   const selectedRef = useRef(selected)
   selectedRef.current = selected
   const collapsedRef = useRef(collapsed)
@@ -316,6 +344,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     dragIdsRef.current = null
     setDragIds(null)
     setDropTarget(null)
+    setDropCollection(null)
     setDropPos(null)
     setDropKind(null)
     setDropHint(DEFAULT_HINT)
@@ -344,12 +373,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
 
   const dropKindOf = (
     intent: DropIntent,
-    hit: RowHit | 'root' | null
+    hit: DropHit
   ): DropKind => {
     if (intent.kind === 'noop') return 'same'
     if (intent.kind === 'root') return 'root'
-    if (intent.kind === 'group') return 'group'
-    if (hit !== null && hit !== 'root') {
+    if (intent.kind === 'collection') return 'inside'
+    if (intent.kind === 'group' || intent.kind === 'newCollection') return 'group'
+    if (hit !== null && hit !== 'root' && !('kind' in hit)) {
       if (hit.zone === 'before') return 'up'
       if (hit.zone === 'after') return 'down'
     }
@@ -368,7 +398,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   }
 
   const isGroup = (id: number): boolean =>
-    codesRef.current.some((c) => c.parentId === id)
+    codesRef.current.some((c) => (c.id === id && c.isCategory) || c.parentId === id)
 
   const canDropIds = (ids: number[], parentId: number | null): boolean =>
     ids.every((id) => {
@@ -384,7 +414,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   // Usa elementsFromPoint (a pilha inteira) em vez de elementFromPoint: um
   // overlay por cima — o painel de trechos, a etiqueta do arrasto, a dica —
   // não pode esconder o destino que está embaixo dele.
-  const hitZone = (x: number, y: number): RowHit | 'root' | null => {
+  const hitZone = (x: number, y: number): DropHit => {
     const stack = document.elementsFromPoint(x, y)
     for (const node of stack) {
       const el = node as HTMLElement
@@ -396,13 +426,22 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         const zone: DropZone =
           rel < 0.25 ? 'before' : rel > 0.75 ? 'after' : 'inside'
         const id = Number(rowEl.dataset.codeRow)
+        const collection = rowEl.closest<HTMLElement>('[data-code-collection]')
         return {
           id,
+          collectionId: collection ? Number(collection.dataset.codeCollection) : undefined,
           zone,
           key: rowEl.dataset.codeKey ?? '',
           hasChildren: rowEl.dataset.codeChildren === '1',
           parentId: codesRef.current.find((c) => c.id === id)?.parentId ?? null
         }
+      }
+      const collectionEl = el.closest<HTMLElement>('[data-collection-row]')
+      if (collectionEl) {
+        const id = Number(collectionEl.dataset.collectionRow)
+        const collection = collectionsRef.current.find((item) => item.id === id)
+        if (!collection) return null
+        return { kind: 'collection', id, key: `col-${id}`, name: collection.name }
       }
       if (el.closest('[data-code-root]')) return 'root'
     }
@@ -415,13 +454,23 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   // ordem) é `noop`: não é erro, só não faz nada.
   const resolveDrop = (
     ids: number[],
-    hit: RowHit | 'root' | null
+    hit: DropHit
   ): DropIntent => {
     if (hit === null) return { kind: 'invalid' }
     if (hit === 'root') {
       return isNoopMove(codesRef.current, ids, { parentId: null })
         ? { kind: 'noop' }
         : { kind: 'root' }
+    }
+    if ('kind' in hit) {
+      const members = new Set(collectionMembersRef.current
+        .filter((member) => member.collectionId === hit.id)
+        .map((member) => member.codeId))
+      const allPresent = ids.every((id) => {
+        const code = codesRef.current.find((item) => item.id === id)
+        return members.has(id) || (code?.parentId != null && members.has(code.parentId))
+      })
+      return allPresent ? { kind: 'noop' } : { kind: 'collection', collectionId: hit.id }
     }
     if (hit.zone !== 'inside') {
       // Nas bordas, soltar sobre si mesmo é devolver ao mesmo lugar.
@@ -443,6 +492,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     // (vale para grupo, que não pode entrar nele mesmo de jeito nenhum).
     if (ids.length === 1 && ids[0] === hit.id) return { kind: 'noop' }
     if (hit.hasChildren) {
+      // Categoria não entra em categoria (seria 3º nível); categoria sobre
+      // categoria junta as duas num grupo novo.
+      const isTopCategory = (id: number): boolean =>
+        isGroup(id) && codesRef.current.find((c) => c.id === id)?.parentId == null
+      if (hit.parentId == null && !ids.includes(hit.id) && ids.every(isTopCategory)) {
+        return { kind: 'newCollection', codeIds: [...ids, hit.id] }
+      }
       if (!canDropIds(ids, hit.id)) return { kind: 'invalid' }
       const placement = {
         parentId: hit.id,
@@ -461,17 +517,21 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     // impossível de agrupar, e dizer "destino inválido" é honesto.
     if (ids.length > 1 && ids.includes(hit.id)) return { kind: 'invalid' }
     if (members.some((id) => isGroup(id))) return { kind: 'invalid' }
-    return { kind: 'group', codeIds: members }
+    return { kind: 'group', codeIds: members, collectionId: hit.collectionId }
   }
 
-  const intentLabel = (intent: DropIntent, hit: RowHit | 'root' | null): string => {
+  const intentLabel = (intent: DropIntent, hit: DropHit): string => {
     if (intent.kind === 'noop') return 'Já está aqui'
     if (intent.kind === 'root') return 'Mover para o 1º nível'
     if (intent.kind === 'invalid') return 'Destino inválido'
+    if (intent.kind === 'newCollection')
+      return `Criar grupo com “${hit !== null && hit !== 'root' && !('kind' in hit) ? codeName(hit.id) : ''}”`
+    if (intent.kind === 'collection' && hit !== null && hit !== 'root' && 'kind' in hit)
+      return `Adicionar ao grupo “${hit.name}”`
     if (intent.kind === 'move') {
-      if (hit !== null && hit !== 'root' && hit.zone === 'before')
+      if (hit !== null && hit !== 'root' && !('kind' in hit) && hit.zone === 'before')
         return 'Mover para cima'
-      if (hit !== null && hit !== 'root' && hit.zone === 'after')
+      if (hit !== null && hit !== 'root' && !('kind' in hit) && hit.zone === 'after')
         return 'Mover para baixo'
       if (hit !== null && hit !== 'root')
         return `Mover para dentro de “${codeName(hit.id)}”`
@@ -487,6 +547,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     const intent = resolveDrop(ids, hit)
     const clear = (): void => {
       setDropTarget(null)
+      setDropCollection(null)
       setDropPos(null)
       setDropKind(null)
       setRootHover(false)
@@ -503,9 +564,17 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     setRootHover(hit === 'root' && intent.kind !== 'noop')
     if (hit === 'root') {
       setDropTarget(null)
+      setDropCollection(null)
       setDropPos(null)
       cancelExpandTimer()
+    } else if ('kind' in hit) {
+      setDropTarget(null)
+      setDropPos(null)
+      setDropCollection(hit.id)
+      if (collapsedRef.current.has(hit.key)) scheduleAutoExpand(hit.key)
+      else cancelExpandTimer()
     } else {
+      setDropCollection(null)
       setDropTarget(hit.id)
       setDropPos(hit.zone)
       if (
@@ -632,7 +701,17 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
       }
       if (intent.kind === 'group') {
         cleanupDrag()
-        setGroupPrompt(intent.codeIds)
+        setGroupPrompt(intent)
+        return
+      }
+      if (intent.kind === 'newCollection') {
+        cleanupDrag()
+        setCollectionPrompt(intent.codeIds)
+        return
+      }
+      if (intent.kind === 'collection') {
+        cleanupDrag()
+        void liveRef.current.addToCollection(intent.collectionId, ids)
         return
       }
       cleanupDrag()
@@ -693,19 +772,34 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     }
   }
 
-  // Grupo e colecao nascem a partir de quem eles agrupam: assim um grupo nunca
-  // existe vazio, e "codigo que tem filhos" continua sendo a unica definicao.
+  const handleDescEdit = async (value: CodeDialogValue): Promise<boolean> => {
+    if (!descEdit) return false
+    try {
+      const description = value.description || null
+      if (descEdit.kind === 'categoria') {
+        await updateCode({ id: descEdit.code.id, name: value.name, description })
+      } else {
+        await updateCollection({ id: descEdit.collection.id, name: value.name, description })
+      }
+      return true
+    } catch (err) {
+      flashNotice(mensagemDeErro(err, `Não foi possível salvar ${descEdit.kind === 'categoria' ? 'a categoria' : 'o grupo'}.`))
+      return false
+    }
+  }
+
   const handlePrompt = async (name: string): Promise<void> => {
     if (!prompt) return
-    if (prompt.kind === 'renameCollection') {
-      await updateCollection({ id: prompt.collection.id, name })
-    } else if (prompt.kind === 'renameCategory') {
-      await updateCode({ id: prompt.code.id, name })
+    if (prompt.kind === 'newGroup') {
+      await createCollection({ name })
+    } else if (prompt.kind === 'newCategory') {
+      await createCode({ name, color: randomColor(), isCategory: true })
     } else if (prompt.kind === 'groupFromCode') {
       await createGroup({
         name,
         color: prompt.code.color,
-        codeId: prompt.code.id
+        codeId: prompt.code.id,
+        collectionId: prompt.collectionId
       })
     } else {
       const collection = await createCollection({ name })
@@ -724,13 +818,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   // qual foram soltos, com o nome que o usuário escolher.
   const submitGroupPrompt = async (name: string): Promise<void> => {
     if (!groupPrompt) return
-    const members = [...groupPrompt]
-    setGroupPrompt(null)
+    const { codeIds, collectionId } = groupPrompt
     try {
       await createGroupFrom({
         name,
-        color: codes.find((c) => c.id === members[0])?.color ?? randomColor(),
-        codeIds: members
+        color: codes.find((c) => c.id === codeIds[0])?.color ?? randomColor(),
+        codeIds,
+        collectionId
       })
       setSelected(new Set())
       anchorRef.current = null
@@ -738,6 +832,19 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
       flashNotice(
         mensagemDeErro(err, 'Não foi possível criar a categoria.')
       )
+    }
+  }
+
+  // Grupo vindo do arrasto de categoria sobre categoria.
+  const submitCollectionPrompt = async (name: string): Promise<void> => {
+    if (!collectionPrompt) return
+    try {
+      const collection = await createCollection({ name })
+      await addCollectionMembers(collection.id, collectionPrompt)
+      setSelected(new Set())
+      anchorRef.current = null
+    } catch (err) {
+      flashNotice(mensagemDeErro(err, 'Não foi possível criar o grupo.'))
     }
   }
 
@@ -771,12 +878,35 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     return true
   }
 
+  const addToCollection = async (collectionId: number, ids: number[]): Promise<void> => {
+    try {
+      const members = new Set(collectionMembersRef.current
+        .filter((member) => member.collectionId === collectionId)
+        .map((member) => member.codeId))
+      const selectedIds = new Set(ids)
+      const codesById = new Map(codesRef.current.map((code) => [code.id, code]))
+      const toAdd = [...selectedIds].filter((id) => {
+        const code = codesById.get(id)
+        if (!code || members.has(id)) return false
+        const parent = code.parentId
+        return parent == null || (!members.has(parent) && !selectedIds.has(parent))
+      })
+      if (toAdd.length === 1) await addCollectionMember(collectionId, toAdd[0])
+      else if (toAdd.length > 1) await addCollectionMembers(collectionId, toAdd)
+      setSelected(new Set())
+      anchorRef.current = null
+    } catch (err) {
+      flashNotice(mensagemDeErro(err, 'Não foi possível adicionar ao grupo.'))
+    }
+  }
+
   // Os handlers de pointer são instalados uma única vez, então precisam enxergar
   // as versões mais recentes de `doMove` e `applySelect` (que capturam `codes`).
-  const liveRef = useRef({ applySelect, doMove })
-  liveRef.current = { applySelect, doMove }
+  const liveRef = useRef({ applySelect, doMove, addToCollection })
+  liveRef.current = { applySelect, doMove, addToCollection }
 
   const destinations = useMemo(() => groupDestinations(codes), [codes])
+  const categoryIds = useMemo(() => groupIds(codes), [codes])
   const filteredDestinations = destinations.filter((c) =>
     casaBusca(c.name, moveFilter)
   )
@@ -791,6 +921,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   ): JSX.Element => {
     const key = `${path}/${node.code.id}`
     const hasChildren = node.children.length > 0
+    const isCategory = categoryIds.has(node.code.id)
     const isCollapsed = recolhido(key)
     const isSelected = selected.has(node.code.id)
     const isDropTarget = dropTarget === node.code.id
@@ -800,6 +931,67 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     const isNestTarget = isDropTarget && dropPos === 'inside'
     const isGroupTarget = isDropTarget && dropKind === 'group'
     const isSameSpot = isDropTarget && dropKind === 'same'
+    // Uma lista só para o `···` e para o botão direito (ver itemActions).
+    const actions: ItemAction[] = [
+      ...(!isCategory || node.code.usageCount > 0
+        ? [{ label: 'Ver trechos', icon: List, run: () => onViewCode(node.code) }]
+        : []),
+      {
+        label: 'Mover para categoria…',
+        icon: FolderInput,
+        run: () => {
+          if (!selected.has(node.code.id)) toggleSelect(node.code.id)
+          setMoveFilter('')
+          setMoveError(null)
+          setMoveOpen(true)
+        }
+      },
+      ...(canReceiveChild(node.code)
+        ? [{ label: 'Adicionar código dentro', icon: CornerDownRight, run: () => setDialogState({ mode: 'child', code: node.code }) }]
+        : []),
+      ...(isCategory
+        ? [{ label: 'Criar grupo com esta categoria', icon: Layers, run: () => setPrompt({ kind: 'collectionFromGroup', code: node.code }) }]
+        : []),
+      ...(!isCategory && node.code.parentId == null
+        ? [{
+            label: 'Criar categoria com este código',
+            icon: Tags,
+            run: () => setPrompt({ kind: 'groupFromCode', code: node.code, collectionId: collectionId ?? undefined })
+          }]
+        : []),
+      ...(node.code.parentId != null
+        ? [{ label: 'Remover da categoria', icon: CornerUpLeft, run: () => void doMove([node.code.id], null) }]
+        : []),
+      ...(collectionId != null
+        ? [{ label: 'Remover do grupo', icon: FolderMinus, run: () => removeFromCollection(collectionId, node.code.id) }]
+        : []),
+      // Categoria edita nome e Descrição; a cor é do código, que é o que
+      // recebe citação.
+      {
+        label: 'Editar',
+        icon: Pencil,
+        run: () =>
+          isCategory
+            ? setDescEdit({ kind: 'categoria', code: node.code })
+            : setDialogState({ mode: 'edit', code: node.code })
+      },
+      {
+        label: 'Excluir',
+        icon: Trash2,
+        destructive: true,
+        run: () => {
+          if (
+            confirm(
+              isCategory
+                ? `Excluir a categoria "${node.code.name}"? Os códigos dentro dela e as citações serão removidos.`
+                : `Excluir o código "${node.code.name}"? As citações dele serão removidas.`
+            )
+          ) {
+            deleteCode(node.code.id)
+          }
+        }
+      }
+    ]
     return (
       <li key={key}>
         <ContextMenu>
@@ -807,7 +999,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
             <div
               data-code-row={node.code.id}
               data-code-key={key}
-              data-code-children={hasChildren ? '1' : '0'}
+              data-code-children={isCategory ? '1' : '0'}
               className={`group relative flex cursor-grab select-none items-center gap-1 rounded-md py-1 pr-1 text-sm transition-all duration-150 ease-out hover:bg-accent/50 ${isSelected ? 'bg-accent ring-1 ring-inset ring-primary/40' : ''} ${isDragging ? 'scale-[0.98] opacity-50' : ''} ${isGroupTarget ? 'code-drop-group' : ''} ${isNestTarget && !isGroupTarget ? 'code-drop-inside' : ''} ${isInsertBefore ? 'code-insert-before' : ''} ${isInsertAfter ? 'code-insert-after' : ''} ${isSameSpot ? 'code-drop-same' : ''}`}
               style={{ paddingLeft: depth * 14 + 4 }}
               title="Arraste para mover"
@@ -868,7 +1060,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                 }}
                 title={node.code.description ?? undefined}
               >
-                {hasChildren ? (
+                {isCategory ? (
                   <Tags
                     className="h-3.5 w-3.5 shrink-0"
                     style={{ color: node.code.color }}
@@ -896,137 +1088,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => onViewCode(node.code)}>
-                    <List className="h-4 w-4" /> Ver trechos
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      if (!selected.has(node.code.id)) toggleSelect(node.code.id)
-                      setMoveFilter('')
-                      setMoveError(null)
-                      setMoveOpen(true)
-                    }}
-                  >
-                    <FolderInput className="h-4 w-4" /> Mover para categoria…
-                  </DropdownMenuItem>
-                  {canReceiveChild(node.code) && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setDialogState({ mode: 'child', code: node.code })
-                      }
-                    >
-                      <CornerDownRight className="h-4 w-4" /> Adicionar código
-                      dentro
-                    </DropdownMenuItem>
-                  )}
-                  {hasChildren && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setPrompt({
-                          kind: 'collectionFromGroup',
-                          code: node.code
-                        })
-                      }
-                    >
-                      <Layers className="h-4 w-4" /> Criar grupo com esta categoria
-                    </DropdownMenuItem>
-                  )}
-                  {!hasChildren && node.code.parentId == null && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setPrompt({ kind: 'groupFromCode', code: node.code })
-                      }
-                    >
-                      <Tags className="h-4 w-4" /> Criar categoria com este código
-                    </DropdownMenuItem>
-                  )}
-                  {node.code.parentId != null && (
-                    <DropdownMenuItem
-                      onClick={() => void doMove([node.code.id], null)}
-                    >
-                      <CornerUpLeft className="h-4 w-4" /> Remover da categoria
-                    </DropdownMenuItem>
-                  )}
-                  {collectionId != null && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        removeFromCollection(collectionId, node.code.id)
-                      }
-                    >
-                      <FolderMinus className="h-4 w-4" /> Remover do grupo
-                    </DropdownMenuItem>
-                  )}
-                  {/* Categoria só se renomeia: cor e descrição são do código,
-                      que é o que recebe citação. */}
-                  <DropdownMenuItem
-                    onClick={() =>
-                      hasChildren
-                        ? setPrompt({ kind: 'renameCategory', code: node.code })
-                        : setDialogState({ mode: 'edit', code: node.code })
-                    }
-                  >
-                    <Pencil className="h-4 w-4" />{' '}
-                    {hasChildren ? 'Renomear' : 'Editar'}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          hasChildren
-                            ? `Excluir a categoria "${node.code.name}"? Os códigos dentro dela e as citações serão removidos.`
-                            : `Excluir o código "${node.code.name}"? As citações dele serão removidas.`
-                        )
-                      ) {
-                        deleteCode(node.code.id)
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4" /> Excluir
-                  </DropdownMenuItem>
+                  <DropdownActions actions={actions} />
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem
-              onClick={() => setDialogState({ mode: 'create' })}
-            >
-              <Plus className="h-4 w-4" /> Novo código
-            </ContextMenuItem>
-            {canReceiveChild(node.code) && (
-              <ContextMenuItem
-                onClick={() =>
-                  setDialogState({ mode: 'child', code: node.code })
-                }
-              >
-                <CornerDownRight className="h-4 w-4" /> Adicionar código dentro
-              </ContextMenuItem>
-            )}
-            {!hasChildren && node.code.parentId == null ? (
-              <ContextMenuItem
-                onClick={() =>
-                  setPrompt({ kind: 'groupFromCode', code: node.code })
-                }
-              >
-                <Tags className="h-4 w-4" /> Criar categoria com este código
-              </ContextMenuItem>
-            ) : (
-              // O motivo vai no proprio item, nao num title: item desabilitado
-              // tem pointer-events-none, entao o tooltip nativo nunca dispara e
-              // a explicacao ficava invisivel. Texto que exige descobrir o hover
-              // e texto que a maioria nao le.
-              <ContextMenuItem disabled className="flex-col items-start gap-0.5">
-                <span className="flex items-center gap-2">
-                  <Tags className="h-4 w-4" /> Criar categoria com este código
-                </span>
-                <span className="pl-6 text-xs text-muted-foreground">
-                  {hasChildren
-                    ? 'Este código já é uma categoria.'
-                    : 'Remova o código da categoria atual primeiro.'}
-                </span>
-              </ContextMenuItem>
-            )}
+            <ContextActions actions={actions} />
           </ContextMenuContent>
         </ContextMenu>
         {hasChildren && !isCollapsed && (
@@ -1044,14 +1112,39 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     <div className="relative flex h-full flex-col">
       <div className="border-b p-2">
         <div className="flex gap-1">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="min-w-0 flex-1"
-            onClick={() => setDialogState({ mode: 'create' })}
-          >
-            <Plus className="h-4 w-4" /> Novo código
-          </Button>
+          {/* Botão dividido: o clique cria código, que é o caso comum; a seta
+              abre as outras criações. */}
+          <div className="flex min-w-0 flex-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="min-w-0 flex-1 rounded-r-none"
+              onClick={() => setDialogState({ mode: 'create' })}
+            >
+              <Plus className="h-4 w-4" /> Novo código
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="rounded-l-none border-l border-background/60 px-1.5"
+                  title="Criar grupo ou categoria"
+                  aria-label="Criar grupo ou categoria"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setPrompt({ kind: 'newGroup' })}>
+                  <Layers className="h-4 w-4" /> Novo grupo
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setPrompt({ kind: 'newCategory' })}>
+                  <Tags className="h-4 w-4" /> Nova categoria
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           <SearchButton
             active={buscaAberta}
             title="Buscar código, categoria ou grupo"
@@ -1129,9 +1222,25 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                 {tree.collections.map((node) => {
                   const key = `col-${node.collection.id}`
                   const isCollapsed = recolhido(key)
+                  const groupActions: ItemAction[] = [
+                    { label: 'Gerenciar códigos', icon: Users, run: () => setMembersCollection(node.collection) },
+                    { label: 'Editar', icon: Pencil, run: () => setDescEdit({ kind: 'grupo', collection: node.collection }) },
+                    {
+                      label: 'Excluir',
+                      icon: Trash2,
+                      destructive: true,
+                      run: () => {
+                        if (confirm(`Excluir o grupo "${node.collection.name}"? Os códigos permanecem.`)) {
+                          deleteCollection(node.collection.id)
+                        }
+                      }
+                    }
+                  ]
                   return (
-                    <li key={key}>
-                      <div className="group flex items-center gap-1 rounded-md px-1 py-1 text-sm hover:bg-accent/50">
+                    <li key={key} data-code-collection={node.collection.id}>
+                      <ContextMenu>
+                      <ContextMenuTrigger asChild>
+                      <div data-collection-row={node.collection.id} className={`group flex items-center gap-1 rounded-md px-1 py-1 text-sm hover:bg-accent/50 ${dropCollection === node.collection.id ? `code-drop-inside ${dropKind === 'same' ? 'code-drop-same' : ''}` : ''}`}>
                         <button
                           className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
                           onClick={() => toggle(key)}
@@ -1145,6 +1254,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                         <button
                           className="flex min-w-0 flex-1 items-center gap-2 text-left font-medium"
                           onClick={() => setMembersCollection(node.collection)}
+                          title={node.collection.description ?? undefined}
                         >
                           <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
                           <span className="truncate">
@@ -1158,40 +1268,15 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() =>
-                                setMembersCollection(node.collection)
-                              }
-                            >
-                              <Users className="h-4 w-4" /> Gerenciar códigos
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                setPrompt({
-                                  kind: 'renameCollection',
-                                  collection: node.collection
-                                })
-                              }
-                            >
-                              <Pencil className="h-4 w-4" /> Renomear
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onClick={() => {
-                                if (
-                                  confirm(
-                                    `Excluir o grupo "${node.collection.name}"? Os códigos permanecem.`
-                                  )
-                                ) {
-                                  deleteCollection(node.collection.id)
-                                }
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" /> Excluir
-                            </DropdownMenuItem>
+                            <DropdownActions actions={groupActions} />
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextActions actions={groupActions} />
+                      </ContextMenuContent>
+                      </ContextMenu>
                       {!isCollapsed && (
                         <ul>
                           {node.children.map((c) =>
@@ -1220,6 +1305,12 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
+          <ContextMenuItem onClick={() => setPrompt({ kind: 'newGroup' })}>
+            <Layers className="h-4 w-4" /> Novo grupo
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => setPrompt({ kind: 'newCategory' })}>
+            <Tags className="h-4 w-4" /> Nova categoria
+          </ContextMenuItem>
           <ContextMenuItem onClick={() => setDialogState({ mode: 'create' })}>
             <Plus className="h-4 w-4" /> Novo código
           </ContextMenuItem>
@@ -1266,42 +1357,60 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         onSubmit={handleSubmit}
       />
 
+      <CodeDialog
+        kind={descEdit?.kind ?? 'categoria'}
+        open={descEdit !== null}
+        onOpenChange={(o) => !o && setDescEdit(null)}
+        title={descEdit?.kind === 'grupo' ? 'Editar grupo' : 'Editar categoria'}
+        initial={
+          descEdit?.kind === 'grupo'
+            ? { name: descEdit.collection.name, description: descEdit.collection.description ?? '' }
+            : descEdit
+              ? { name: descEdit.code.name, description: descEdit.code.description ?? '' }
+              : undefined
+        }
+        onSubmit={handleDescEdit}
+      />
+
       <SimplePromptDialog
         open={prompt !== null}
         onOpenChange={(o) => !o && setPrompt(null)}
         title={
-          prompt?.kind === 'renameCollection'
-            ? 'Renomear grupo'
-            : prompt?.kind === 'renameCategory'
-              ? 'Renomear categoria'
-              : prompt?.kind === 'groupFromCode'
+          prompt?.kind === 'newGroup'
+            ? 'Novo grupo'
+            : prompt?.kind === 'newCategory'
+            ? 'Nova categoria'
+            : prompt?.kind === 'groupFromCode'
               ? `Nova categoria com "${prompt.code.name}"`
               : prompt?.kind === 'collectionFromGroup'
                 ? `Novo grupo com "${prompt.code.name}"`
                 : ''
         }
         label={
-          prompt?.kind === 'groupFromCode' || prompt?.kind === 'renameCategory'
+          prompt?.kind === 'newCategory' || prompt?.kind === 'groupFromCode'
             ? 'Nome da categoria'
             : 'Nome do grupo'
         }
-        initialValue={
-          prompt?.kind === 'renameCollection'
-            ? prompt.collection.name
-            : prompt?.kind === 'renameCategory'
-              ? prompt.code.name
-              : ''
-        }
+        initialValue=""
         onSubmit={handlePrompt}
       />
 
       <SimplePromptDialog
         open={groupPrompt !== null}
         onOpenChange={(o) => !o && setGroupPrompt(null)}
-        title={`Nova categoria com ${groupNames(groupPrompt)}`}
+        title={`Nova categoria com ${groupNames(groupPrompt?.codeIds ?? null)}`}
         label="Nome da categoria"
         initialValue=""
         onSubmit={submitGroupPrompt}
+      />
+
+      <SimplePromptDialog
+        open={collectionPrompt !== null}
+        onOpenChange={(o) => !o && setCollectionPrompt(null)}
+        title={`Novo grupo com ${groupNames(collectionPrompt)}`}
+        label="Nome do grupo"
+        initialValue=""
+        onSubmit={submitCollectionPrompt}
       />
 
       <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
@@ -1335,7 +1444,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
             </button>
             {filteredDestinations.length === 0 ? (
               <p className="p-4 text-center text-xs text-muted-foreground">
-                Nenhuma categoria ainda. Categorias são códigos de 1º nível que já têm
+                Nenhuma categoria ainda. Categorias são códigos de 1º nível que reúnem
                 filhos.
               </p>
             ) : (

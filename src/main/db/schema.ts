@@ -1,11 +1,13 @@
 import { sql } from 'drizzle-orm'
 import {
+  blob,
   integer,
   primaryKey,
   sqliteTable,
   text,
   uniqueIndex
 } from 'drizzle-orm/sqlite-core'
+import type { PageArea } from '@shared/types'
 
 export const projectMeta = sqliteTable('project_meta', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -33,6 +35,15 @@ export const documents = sqliteTable('documents', {
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`)
 })
 
+export const documentFiles = sqliteTable('document_files', {
+  documentId: integer('document_id')
+    .primaryKey()
+    .references(() => documents.id, { onDelete: 'cascade' }),
+  mimeType: text('mime_type').notNull(),
+  data: blob('data', { mode: 'buffer' }).notNull(),
+  sha256: text('sha256').notNull()
+})
+
 export const codes = sqliteTable('codes', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   guid: text('guid').notNull().unique(),
@@ -40,6 +51,7 @@ export const codes = sqliteTable('codes', {
   color: text('color').notNull().default('#2563eb'),
   description: text('description'),
   parentId: integer('parent_id'),
+  isCategory: integer('is_category', { mode: 'boolean' }).notNull().default(false),
   sortOrder: integer('sort_order').notNull().default(0),
   createdAt: text('created_at')
     .notNull()
@@ -82,17 +94,15 @@ export const codings = sqliteTable(
       .references(() => codes.id, { onDelete: 'cascade' }),
     startPos: integer('start_pos').notNull(),
     endPos: integer('end_pos').notNull(),
+    area: text('area', { mode: 'json' }).$type<PageArea>(),
     createdAt: text('created_at')
       .notNull()
       .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`)
   },
   (table) => ({
-    uniqueSpan: uniqueIndex('codings_unique_span').on(
-      table.documentId,
-      table.codeId,
-      table.startPos,
-      table.endPos
-    )
+    uniqueSpan: uniqueIndex('codings_unique_text_span')
+      .on(table.documentId, table.codeId, table.startPos, table.endPos)
+      .where(sql`area IS NULL`)
   })
 )
 
@@ -109,6 +119,7 @@ export const notes = sqliteTable('notes', {
   endPos: integer('end_pos'),
   anchorStatus: text('anchor_status').notNull().default('attached'),
   anchorText: text('anchor_text'),
+  area: text('area', { mode: 'json' }).$type<PageArea>(),
   createdAt: text('created_at')
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
@@ -119,6 +130,7 @@ export const notes = sqliteTable('notes', {
 
 export type ProjectMetaRow = typeof projectMeta.$inferSelect
 export type DocumentRow = typeof documents.$inferSelect
+export type DocumentFileRow = typeof documentFiles.$inferSelect
 export type CodeRow = typeof codes.$inferSelect
 export type CollectionRow = typeof collections.$inferSelect
 export type CodingRow = typeof codings.$inferSelect

@@ -1,5 +1,5 @@
 import { type JSX, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, FileText, Pencil, Save, Search, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileText, MessageSquare, Pencil, Save, Search, X } from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { useZoomStore } from '@/stores/zoomStore'
 import {
@@ -11,85 +11,16 @@ import {
   markPendingSelection,
   resolveAnchorPos
 } from '@shared/segments'
-import {
-  clampLaneWidth,
-  laneBounds,
-  larguraGuardada,
-  packBarColumns,
-  type LaneConfig
-} from '@/lib/barLayout'
+import { packBarColumns } from '@/lib/barLayout'
 import { acharOcorrencias } from '@shared/busca'
 import { applyCodingAdjustments } from '@shared/editAdjust'
-import { contrastText, formatCount, randomColor } from '@/lib/utils'
-import { mensagemDeErro } from '@/lib/erros'
+import { formatCount } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { CodingPopover } from './CodingPopover'
-import { CodeDialog, type CodeDialogValue } from './CodeDialog'
+import { CodeLane, type Bar } from './CodeLane'
+import { ExcerptPopover } from './ExcerptPopover'
+import { groupNoteMarks, noteExcerptAction, snapToLine, type NoteMark } from '@/lib/noteMarks'
+import { SelectionActions, type PendingSelection } from './SelectionActions'
 import type { CodeWithCount } from '@shared/types'
-
-interface PendingSelection {
-  start: number
-  end: number
-  x: number
-  y: number
-}
-
-interface Bar {
-  codingId: number
-  codeId: number
-  color: string
-  name: string
-  top: number
-  column: number
-  columnSpan: number
-}
-
-const BAR_LANE_KEY = 'transcriptCodesWidth'
-const BAR_LANE_MIN = 120
-const BAR_LANE_MAX = 640
-const BAR_LANE_AUTO_BASE = 150
-const BAR_LANE_PAD = 16
-const BAR_GAP = 8
-const BAR_MIN_WIDTH = 72
-
-// As medidas da faixa num lugar so: passar por parametro evita o barLayout
-// repetir os numeros e discordar em silencio quando uma delas mudar.
-const LANE: LaneConfig = {
-  minimoPorColuna: BAR_MIN_WIDTH + BAR_GAP,
-  padding: BAR_LANE_PAD,
-  autoPorColuna: BAR_LANE_AUTO_BASE,
-  tetoPadrao: BAR_LANE_MAX,
-  pisoAbsoluto: BAR_LANE_MIN
-}
-
-// Nome da etiqueta com tooltip nativo só quando o texto está cortado: o
-// `title` incondicional mostrava dica até em nomes curtos, poluindo o hover.
-function BarName({ name }: { name: string }): JSX.Element {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [truncated, setTruncated] = useState(false)
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const check = (): void => {
-      setTruncated(el.scrollWidth > el.clientWidth + 1)
-    }
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [name])
-
-  return (
-    <span
-      ref={ref}
-      className="min-w-0 flex-1 truncate"
-      title={truncated ? name : undefined}
-    >
-      {name}
-    </span>
-  )
-}
 
 function resolveOffset(node: Node, offset: number): number | null {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -115,8 +46,6 @@ export function TranscriptPanel(): JSX.Element {
   const currentDocument = useAppStore((s) => s.currentDocument)
   const codings = useAppStore((s) => s.codings)
   const codes = useAppStore((s) => s.codes)
-  const addCoding = useAppStore((s) => s.addCoding)
-  const createCode = useAppStore((s) => s.createCode)
   const updateCoding = useAppStore((s) => s.updateCoding)
   const removeCoding = useAppStore((s) => s.removeCoding)
   const updateDocumentText = useAppStore((s) => s.updateDocumentText)
@@ -124,15 +53,11 @@ export function TranscriptPanel(): JSX.Element {
   const registerTextoAcoes = useAppStore((s) => s.registerTextoAcoes)
   const podeSairDoTexto = useAppStore((s) => s.podeSairDoTexto)
   const documentNotes = useAppStore((s) => s.documentNotes)
-  const projectNotes = useAppStore((s) => s.projectNotes)
-  const editorNoteId = useAppStore((s) => s.editorNoteId)
-  const updateNote = useAppStore((s) => s.updateNote)
+  const openNoteEditor = useAppStore((s) => s.openNoteEditor)
   const navigateNoteId = useAppStore((s) => s.navigateNoteId)
   const clearNavigateNote = useAppStore((s) => s.clearNavigateNote)
   const locateCodingId = useAppStore((s) => s.locateCodingId)
   const locateSeq = useAppStore((s) => s.locateSeq)
-  const createNote = useAppStore((s) => s.createNote)
-  const openNoteEditor = useAppStore((s) => s.openNoteEditor)
   const zoom = useZoomStore((s) => s.zoom)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -140,30 +65,16 @@ export function TranscriptPanel(): JSX.Element {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const backdropRef = useRef<HTMLDivElement>(null)
   const [pending, setPending] = useState<PendingSelection | null>(null)
-  // Código novo criado a partir de um trecho: guarda o trecho enquanto o
-  // diálogo de configuração está aberto, porque o popover já fechou. A cor
-  // sorteada mora aqui para não mudar a cada render do diálogo.
-  const [novoCodigo, setNovoCodigo] = useState<{
-    start: number
-    end: number
-    initial: Partial<CodeDialogValue>
-  } | null>(null)
   const [bars, setBars] = useState<Bar[]>([])
+  // Coluna de comentários: um balão por linha de citação com nota.
+  const [noteMarks, setNoteMarks] = useState<NoteMark[]>([])
+  const [hoverNoteIds, setHoverNoteIds] = useState<number[]>([])
+  const [excerptMenu, setExcerptMenu] = useState<{
+    x: number; y: number; codingIds: number[]; noteIds: number[]
+  } | null>(null)
+  const closeExcerptMenu = useCallback(() => setExcerptMenu(null), [])
   const [columnCount, setColumnCount] = useState(1)
   const columnFloorRef = useRef(1)
-  const [laneWidth, setLaneWidth] = useState<number | null>(() => {
-    try {
-      return larguraGuardada(localStorage.getItem(BAR_LANE_KEY), LANE)
-    } catch {
-      return null
-    }
-  })
-  const [laneResizing, setLaneResizing] = useState(false)
-  const laneResizeRef = useRef<{ startX: number; startWidth: number } | null>(
-    null
-  )
-  const laneWidthRef = useRef<number | null>(laneWidth)
-  laneWidthRef.current = laneWidth
   const [hoverCoding, setHoverCoding] = useState<number | null>(null)
   const [selectedCodingId, setSelectedCodingId] = useState<number | null>(null)
   // Busca no texto: Ctrl+F abre, Enter/F3 anda, Esc fecha. Os destaques entram
@@ -198,72 +109,6 @@ export function TranscriptPanel(): JSX.Element {
     obs.observe(document.documentElement, { attributeFilter: ['class'] })
     return () => obs.disconnect()
   }, [])
-
-  // Arrasto do divisor: a faixa fica à direita, então mover o mouse para a
-  // esquerda alarga (startX - clientX positivo) e para a direita estreita.
-  // O overlay é pointer-events-none (para não quebrar o duplo clique), então
-  // a seleção de texto durante o arrasto é bloqueada via body.
-  useEffect(() => {
-    if (!laneResizing) return
-    const prevUserSelect = document.body.style.userSelect
-    const prevCursor = document.body.style.cursor
-    document.body.style.userSelect = 'none'
-    document.body.style.cursor = 'col-resize'
-    const persistir = (): void => {
-      const finalWidth = laneWidthRef.current
-      try {
-        if (finalWidth != null)
-          localStorage.setItem(BAR_LANE_KEY, String(Math.round(finalWidth)))
-      } catch {
-        // armazenamento indisponível: só não persiste
-      }
-    }
-    const stop = (): void => {
-      setLaneResizing(false)
-      laneResizeRef.current = null
-      persistir()
-    }
-    const onMove = (e: MouseEvent): void => {
-      const start = laneResizeRef.current
-      if (!start) return
-      // Soltar o botão fora da janela não entrega mouseup: sem isto o arrasto
-      // ficava preso e a faixa seguia o ponteiro no retorno, sem botão nenhum.
-      if (e.buttons === 0) {
-        stop()
-        return
-      }
-      setLaneWidth(
-        clampLaneWidth(
-          start.startWidth + (start.startX - e.clientX),
-          columnCount,
-          LANE,
-          start.startWidth
-        )
-      )
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', stop)
-    // mesma guarda do arrasto de códigos: perder o foco encerra o gesto
-    window.addEventListener('blur', stop)
-    return () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', stop)
-      window.removeEventListener('blur', stop)
-      document.body.style.userSelect = prevUserSelect
-      document.body.style.cursor = prevCursor
-      // desmontar no meio do arrasto nao pode descartar a largura arrastada
-      persistir()
-    }
-  }, [laneResizing, columnCount])
-
-  // Largura efetiva: automática até o usuário arrastar; depois acompanha o
-  // arrasto, mas nunca abaixo do mínimo que as colunas precisam para continuar
-  // legíveis. As etiquetas dividem o espaço igualmente e truncam o nome.
-  const autoLaneWidth = Math.max(180, columnCount * BAR_LANE_AUTO_BASE + 16)
-  const minNeededLaneWidth = laneBounds(columnCount, LANE).minimo
-  const effectiveLaneWidth =
-    laneWidth == null ? autoLaneWidth : Math.max(minNeededLaneWidth, laneWidth)
-  const barSlot = (effectiveLaneWidth - BAR_LANE_PAD) / Math.max(1, columnCount)
 
   const alpha = isDark
     ? { bg: '40', bgHover: '60', bar: 'bb' }
@@ -556,7 +401,24 @@ export function TranscriptPanel(): JSX.Element {
     columnFloorRef.current = layout.columnCount
     setBars(layout.bars)
     setColumnCount(layout.columnCount)
-  }, [codings, codeMap, lineRows])
+
+    // Um balão por linha de citação com nota: o meio do trecho vai para o
+    // centro da linha visual mais próxima (ver snapToLine).
+    const spans = Array.from(textEl.querySelectorAll<HTMLElement>('[data-pos]'))
+      .map((el) => ({ el, pos: Number(el.dataset.pos) }))
+    const marks = noteAnchors.flatMap((n) => {
+      const centers: number[] = []
+      for (const { el, pos } of spans) {
+        if (pos < n.start || pos >= n.end) continue
+        for (const r of Array.from(el.getClientRects())) {
+          if (r.height > 0) centers.push((r.top + r.bottom) / 2 - containerTop + scrollTop)
+        }
+      }
+      const top = snapToLine(centers)
+      return top == null ? [] : [{ id: n.id, top }]
+    })
+    setNoteMarks(groupNoteMarks(marks))
+  }, [codings, codeMap, lineRows, noteAnchors])
 
   useLayoutEffect(() => {
     if (editing) syncScroll()
@@ -576,6 +438,20 @@ export function TranscriptPanel(): JSX.Element {
     return () => ro.disconnect()
   }, [measure, text, zoom, currentDocument?.id])
 
+  // Trecho com nota: uma nota só abre direto; com mais de uma coisa no trecho
+  // (notas e códigos), o menu deixa escolher.
+  const activateNoteExcerpt = (codingIds: number[], noteIds: number[], x: number, y: number): void => {
+    if (dragging) return
+    setPending(null)
+    setExcerptMenu(null)
+    if (noteExcerptAction(codingIds, noteIds) === 'note') {
+      setSelectedCodingId(null)
+      openNoteEditor(noteIds[0])
+    } else {
+      setExcerptMenu({ x, y, codingIds, noteIds })
+    }
+  }
+
   const handleMouseUp = (): void => {
     if (dragging) return
     const selection = window.getSelection()
@@ -591,77 +467,6 @@ export function TranscriptPanel(): JSX.Element {
     if (end <= start) return
     const rect = range.getBoundingClientRect()
     setPending({ start, end, x: rect.left, y: rect.bottom + 6 })
-  }
-
-  const applyCode = async (codeId: number): Promise<void> => {
-    if (!pending) return
-    await addCoding(codeId, pending.start, pending.end)
-    setPending(null)
-    window.getSelection()?.removeAllRanges()
-  }
-
-  const startCreateCode = (name: string): void => {
-    if (!pending) return
-    setNovoCodigo({
-      start: pending.start,
-      end: pending.end,
-      initial: { name, color: randomColor() }
-    })
-    setPending(null)
-  }
-
-  const submitNovoCodigo = async (value: CodeDialogValue): Promise<boolean> => {
-    if (!novoCodigo) return false
-    try {
-      const code = await createCode({
-        name: value.name,
-        color: value.color,
-        description: value.description || null
-      })
-      await addCoding(code.id, novoCodigo.start, novoCodigo.end)
-      window.getSelection()?.removeAllRanges()
-      return true
-    } catch (err) {
-      alert(mensagemDeErro(err, 'Não foi possível criar o código.'))
-      return false
-    }
-  }
-
-  const addNoteForPending = async (): Promise<void> => {
-    if (!pending || !currentDocument) return
-    const note = await createNote({
-      scope: 'excerpt',
-      documentId: currentDocument.id,
-      startPos: pending.start,
-      endPos: pending.end
-    })
-    setPending(null)
-    window.getSelection()?.removeAllRanges()
-    openNoteEditor(note.id)
-  }
-
-  // Nota de trecho desvinculada so tinha saida por desfazer ou apagar: 'attached'
-  // nunca era reescrito depois da criacao. Com o editor aberto numa nota assim,
-  // selecionar um trecho deste documento oferece religar.
-  const notaParaReligar =
-    editorNoteId != null && currentDocument != null
-      ? (documentNotes.find((n) => n.id === editorNoteId) ??
-          projectNotes.find((n) => n.id === editorNoteId))
-      : undefined
-  // Vale para qualquer nota que ainda tenha o trecho original guardado, nao so
-  // para as marcadas como desvinculadas: a nota que volta de um .qdpx chega como
-  // nota de documento e, pelo criterio antigo, nunca receberia a oferta.
-  const podeReligar =
-    notaParaReligar != null &&
-    notaParaReligar.scope !== 'project' &&
-    notaParaReligar.anchorText != null &&
-    notaParaReligar.documentId === currentDocument?.id
-
-  const reattachPendingNote = async (): Promise<void> => {
-    if (!pending || !podeReligar || !notaParaReligar) return
-    await updateNote({ id: notaParaReligar.id, startPos: pending.start, endPos: pending.end })
-    setPending(null)
-    window.getSelection()?.removeAllRanges()
   }
 
   const startEditing = (): void => {
@@ -930,6 +735,52 @@ export function TranscriptPanel(): JSX.Element {
           onClick={() => setSelectedCodingId(null)}
         >
           <div className="flex">
+          {/* Coluna de comentários: um balão por linha de citação com nota. O
+              pontilhado no texto marca as palavras exatas; o balão abre a nota
+              direto, ou escolhe entre as notas da mesma linha. */}
+          <div className="relative w-7 shrink-0 self-stretch">
+            {noteMarks.map((mark) => {
+              const active = mark.ids.some((id) => hoverNoteIds.includes(id))
+              const single = mark.ids.length === 1
+                ? documentNotes.find((n) => n.id === mark.ids[0])
+                : undefined
+              return (
+                <button
+                  key={mark.ids.join('-')}
+                  type="button"
+                  title={
+                    single?.title?.trim()
+                      ? single.title.trim()
+                      : mark.ids.length > 1
+                        ? `${mark.ids.length} notas — clique para escolher`
+                        : 'Abrir nota'
+                  }
+                  aria-label={mark.ids.length > 1 ? `Escolher entre ${mark.ids.length} notas` : 'Abrir nota'}
+                  className={`absolute rounded p-1 transition-colors ${
+                    active
+                      ? 'bg-amber-400/40 text-amber-600 dark:text-amber-300'
+                      : 'bg-amber-400/15 text-amber-600/80 ring-1 ring-amber-500/40 hover:bg-amber-400/30 hover:text-amber-600 dark:text-amber-400/90 dark:hover:text-amber-300'
+                  }`}
+                  // o ponto medido é o centro de uma linha visual: o translate
+                  // de -50% põe o centro do balão em cima dela
+                  style={{ top: mark.top, left: '50%', transform: 'translate(-50%, -50%)' }}
+                  onMouseEnter={() => setHoverNoteIds(mark.ids)}
+                  onMouseLeave={() => setHoverNoteIds([])}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    activateNoteExcerpt([], mark.ids, e.clientX, e.clientY + 8)
+                  }}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  {mark.ids.length > 1 && (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-0.5 text-[9px] font-bold leading-none text-white">
+                      {mark.ids.length}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
           <div
             ref={textRef}
             onMouseUp={handleMouseUp}
@@ -982,24 +833,34 @@ export function TranscriptPanel(): JSX.Element {
                             const hasNote = seg.noteIds.length > 0
                             const isFlash =
                               flashNoteId != null && seg.noteIds.includes(flashNoteId)
+                            const isNoteHover = seg.noteIds.some((id) => hoverNoteIds.includes(id))
                             return (
                               <span
                                 key={`${segStart}-${seg.isPending}`}
                                 data-pos={segStart}
                                 className={seg.isPending ? 'pending-selection' : undefined}
-                                title={hasNote ? 'Trecho com nota' : undefined}
+                                title={hasNote ? (seg.noteIds.length > 1 ? 'Clique para escolher uma nota' : 'Clique para abrir a nota') : undefined}
                                 style={{
                                   ...(hasNote
                                     ? {
-                                        textDecoration: 'underline dotted',
+                                        textDecoration: isNoteHover ? 'underline solid' : 'underline dotted',
                                         textUnderlineOffset: 3,
+                                        cursor: 'pointer',
                                         backgroundColor: isFlash
                                           ? 'rgba(250, 204, 21, 0.35)'
-                                          : undefined
+                                          : isNoteHover
+                                            ? 'rgba(250, 204, 21, 0.18)'
+                                            : undefined
                                       }
                                     : {}),
                                   ...estiloBusca
                                 }}
+                                onMouseEnter={hasNote ? () => setHoverNoteIds(seg.noteIds) : undefined}
+                                onMouseLeave={hasNote ? () => setHoverNoteIds([]) : undefined}
+                                onClick={hasNote ? (e) => {
+                                  e.stopPropagation()
+                                  activateNoteExcerpt([], seg.noteIds, e.clientX, e.clientY + 8)
+                                } : undefined}
                               >
                                 {segText}
                               </span>
@@ -1014,6 +875,7 @@ export function TranscriptPanel(): JSX.Element {
                           const isHover = seg.codingIds.includes(hoverCoding ?? -1)
                           const isSelected = seg.codingIds.includes(selectedCodingId ?? -1)
                           const hasNote = seg.noteIds.length > 0
+                          const isNoteHover = seg.noteIds.some((id) => hoverNoteIds.includes(id))
                           const isFlash =
                             (flashNoteId != null && seg.noteIds.includes(flashNoteId)) ||
                             (flashCodingId != null && seg.codingIds.includes(flashCodingId))
@@ -1065,11 +927,17 @@ export function TranscriptPanel(): JSX.Element {
                                 }`,
                                 borderRadius: 2,
                                 cursor: 'pointer',
-                                textDecoration: hasNote ? 'underline dotted' : undefined,
+                                textDecoration: hasNote ? (isNoteHover ? 'underline solid' : 'underline dotted') : undefined,
                                 textUnderlineOffset: hasNote ? 3 : undefined,
                               }}
+                              onMouseEnter={hasNote ? () => setHoverNoteIds(seg.noteIds) : undefined}
+                              onMouseLeave={hasNote ? () => setHoverNoteIds([]) : undefined}
                               onClick={(e) => {
                                 e.stopPropagation()
+                                if (hasNote) {
+                                  activateNoteExcerpt(seg.codingIds, seg.noteIds, e.clientX, e.clientY + 8)
+                                  return
+                                }
                                 setSelectedCodingId(
                                   seg.codingIds[seg.codingIds.length - 1]
                                 )
@@ -1108,90 +976,36 @@ export function TranscriptPanel(): JSX.Element {
             )}
           </div>
 
-          <div
-            onMouseDown={(e) => {
-              if (e.button !== 0) return
-              e.preventDefault()
-              laneResizeRef.current = {
-                startX: e.clientX,
-                startWidth: effectiveLaneWidth
-              }
-              setLaneResizing(true)
-            }}
-            onDoubleClick={() => {
-              setLaneWidth(null)
-              try {
-                localStorage.removeItem(BAR_LANE_KEY)
-              } catch {
-                // armazenamento indisponível: só não persiste
-              }
-            }}
-            title="Arraste para redimensionar"
-            className={`w-1.5 shrink-0 cursor-col-resize self-stretch hover:bg-primary/20 ${
-              laneResizing ? 'bg-primary/30' : ''
-            }`}
+          <CodeLane
+            bars={bars}
+            columnCount={columnCount}
+            selectedCodingId={selectedCodingId}
+            onHover={setHoverCoding}
+            onSelect={setSelectedCodingId}
+            onRemove={(id) => void removeCoding(id)}
           />
-          <div
-            className="relative shrink-0 border-l bg-muted/30"
-            style={{ width: effectiveLaneWidth }}
-          >
-            {bars.map((bar) => (
-              <div
-                key={bar.codingId}
-                onMouseEnter={() => setHoverCoding(bar.codingId)}
-                onMouseLeave={() => setHoverCoding(null)}
-                onClick={(e) => { e.stopPropagation(); setSelectedCodingId(bar.codingId) }}
-                className="group absolute flex h-[22px] cursor-pointer items-center gap-1 rounded px-1.5 text-xs"
-                style={{
-                  top: bar.top,
-                  left: BAR_LANE_PAD / 2 + bar.column * barSlot,
-                  width: Math.max(BAR_MIN_WIDTH, barSlot * bar.columnSpan - BAR_GAP),
-                  backgroundColor: bar.color,
-                  color: contrastText(bar.color),
-                  outline: selectedCodingId === bar.codingId ? `2px solid ${bar.color}` : undefined,
-                  outlineOffset: 2,
-                }}
-              >
-                <BarName name={bar.name} />
-                <button
-                  className="ml-auto shrink-0 opacity-0 group-hover:opacity-100"
-                  title="Remover citação"
-                  onClick={(e) => {
-                    // sem isto o clique sobe para a etiqueta e marca como
-                    // selecionada a citação que acabou de ser removida
-                    e.stopPropagation()
-                    removeCoding(bar.codingId)
-                  }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
-            </div>
           </div>
         </div>
       )}
 
-      {pending && (
-        <CodingPopover
-          x={pending.x}
-          y={pending.y}
-          onClose={() => setPending(null)}
-          onApply={applyCode}
-          onCreate={startCreateCode}
-          selectedText={text.slice(pending.start, pending.end)}
-          onAddNote={() => void addNoteForPending()}
-          onReattachNote={podeReligar ? () => void reattachPendingNote() : undefined}
+      <SelectionActions pending={pending} text={text} onClose={() => setPending(null)} />
+      {excerptMenu && (
+        <ExcerptPopover
+          x={excerptMenu.x}
+          y={excerptMenu.y}
+          notes={documentNotes
+            .filter((n) => excerptMenu.noteIds.includes(n.id))
+            .map((n) => ({ id: n.id, title: n.title?.trim() || 'Sem título' }))}
+          codes={excerptMenu.codingIds.flatMap((id) => {
+            const coding = codings.find((c) => c.id === id)
+            const code = coding ? codeMap.get(coding.codeId) : undefined
+            return code ? [{ id, name: code.name, color: code.color }] : []
+          })}
+          onClose={closeExcerptMenu}
+          onOpenNote={(id) => { setSelectedCodingId(null); openNoteEditor(id); closeExcerptMenu() }}
+          onSelectCode={(id) => { setSelectedCodingId(id); closeExcerptMenu() }}
         />
       )}
-
-      <CodeDialog
-        open={novoCodigo !== null}
-        onOpenChange={(o) => !o && setNovoCodigo(null)}
-        title="Novo código"
-        initial={novoCodigo?.initial}
-        onSubmit={submitNovoCodigo}
-      />
     </div>
   )
 }

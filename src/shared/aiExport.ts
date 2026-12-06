@@ -1,6 +1,7 @@
 import { buildLibraryTree, type CodeNode } from './codeTree'
 import { computeSegments } from './segments'
-import type { Code, Coding, Collection, CollectionMember, Note } from './types'
+import { areaRef } from './pdfArea'
+import type { Code, Coding, Collection, CollectionMember, Note, PageArea } from './types'
 
 export type AiExportScope = 'structure' | 'document' | 'full'
 
@@ -49,16 +50,25 @@ function contagem(codings: Coding[]): Map<number, number> {
   return total
 }
 
+// A Descrição de código, categoria e grupo vai logo abaixo do nome: é o que
+// diz à IA o que cada um significa na análise.
+function linhaDaDescricao(descricao: string | null | undefined): string | null {
+  const texto = descricao?.trim()
+  return texto ? `Descrição: ${sanearNota(texto)}` : null
+}
+
 function linhaDoCodigo(
   node: CodeNode,
   usos: Map<number, number>,
   nivel: number
 ): string[] {
   const recuo = '  '.repeat(nivel)
-  const categoria = node.children.length > 0
+  const categoria = node.code.isCategory || node.children.length > 0
   const uso = usos.get(node.code.id) ?? 0
   const sufixo = categoria ? ' (categoria)' : uso > 0 ? ` — ${uso} citações` : ''
   const linhas = [`${recuo}- ${node.code.name}${sufixo}`]
+  const descricao = linhaDaDescricao(node.code.description)
+  if (descricao) linhas.push(`${recuo}  ${descricao}`)
   for (const filho of node.children) {
     linhas.push(...linhaDoCodigo(filho, usos, nivel + 1))
   }
@@ -77,6 +87,8 @@ export function buildStructureSection(
 
   for (const grupo of arvore.collections) {
     linhas.push(`### Grupo: ${grupo.collection.name}`)
+    const descricao = linhaDaDescricao(grupo.collection.description)
+    if (descricao) linhas.push(descricao)
     if (grupo.children.length === 0) linhas.push('_(vazio)_')
     for (const filho of grupo.children) linhas.push(...linhaDoCodigo(filho, usos, 0))
     linhas.push('')
@@ -98,8 +110,9 @@ export function buildDocumentSection(
   codes: Code[]
 ): string {
   const nomePorId = new Map(codes.map((c) => [c.id, c.name]))
-  const codingPorId = new Map(documento.codings.map((c) => [c.id, c]))
-  const segmentos = computeSegments(documento.plainText.length, documento.codings)
+  const deTexto = documento.codings.filter((c) => c.area == null)
+  const codingPorId = new Map(deTexto.map((c) => [c.id, c]))
+  const segmentos = computeSegments(documento.plainText.length, deTexto)
 
   const partes: string[] = []
   for (const seg of segmentos) {
@@ -116,7 +129,29 @@ export function buildDocumentSection(
     partes.push(unicos.length > 0 ? `«${trecho}» [${unicos.join(', ')}]` : trecho)
   }
 
-  return `## Documento: ${documento.name}\n\n${partes.join('')}`
+  const secao = `## Documento: ${documento.name}\n\n${partes.join('')}`
+  const areas = linhasDasAreas(documento.codings, nomePorId)
+  if (areas.length === 0) return secao
+  return `${secao}\n\n### Citações por área — ${documento.name}\n\n${areas.join('\n')}`
+}
+
+// Área de um PDF (figura, tabela, página digitalizada): não tem lugar no fluxo
+// do texto, então vem numa lista depois dele, um retângulo por linha com os
+// códigos juntos, na ordem das páginas.
+function linhasDasAreas(codings: Coding[], nomePorId: Map<number, string>): string[] {
+  const porRetangulo = new Map<string, { area: PageArea; nomes: string[] }>()
+  for (const c of codings) {
+    if (!c.area) continue
+    const a = c.area
+    const k = `${a.page}:${a.x1}:${a.y1}:${a.x2}:${a.y2}`
+    const item = porRetangulo.get(k) ?? { area: a, nomes: [] }
+    const nome = nomePorId.get(c.codeId)
+    if (nome && !item.nomes.includes(nome)) item.nomes.push(nome)
+    porRetangulo.set(k, item)
+  }
+  return [...porRetangulo.values()]
+    .sort((x, y) => x.area.page - y.area.page || y.area.y2 - x.area.y2 || x.area.x1 - y.area.x1)
+    .map(({ area, nomes }) => `- [${areaRef(area)}] [${nomes.join(', ')}]`)
 }
 
 function notesForDocument(
@@ -155,6 +190,9 @@ function sanearLinha(texto: string): string {
 function linhaDaNota(nota: Note, texto: string | null): string {
   const titulo = nota.title ? `${sanearNota(nota.title)} — ` : ''
   const corpo = sanearNota(nota.body)
+  if (nota.scope === 'excerpt' && nota.anchorStatus === 'attached' && nota.area) {
+    return `- [${areaRef(nota.area)}] ${titulo}${corpo}`
+  }
   if (nota.scope === 'excerpt' && nota.anchorStatus === 'attached' && nota.startPos != null && nota.endPos != null && texto != null) {
     // o trecho vem do documento e pode ter quebra de linha: sem sanear, a linha
     // do item partia em duas e o resto aparecia solto, fora de qualquer nota
@@ -247,6 +285,10 @@ export function buildQuotesSection(
     for (const c of ordenados) {
       const doc = docPorId.get(c.documentId)
       if (!doc) continue
+      if (c.area) {
+        linhas.push(`- [${doc.name}] [${areaRef(c.area)}]`)
+        continue
+      }
       const trecho = sanearLinha(doc.plainText.slice(c.startPos, c.endPos))
       linhas.push(`- [${doc.name}] «${trecho}»`)
     }
@@ -362,15 +404,18 @@ Em Node:    new Database("CAMINHO", { readonly: true })
 
 Três regras do modelo que o esquema não deixa óbvias:
 
-1. "categoria" não é tabela: é um código que tem filhos (codes.parent_id
-   apontando para ele). O código-folha é o único que recebe citação.
+1. "categoria" não é tabela: é um código marcado por codes.is_category ou que
+   tem filhos (codes.parent_id apontando para ele). Categorias não recebem citação.
 2. "grupo" é a tabela code_groups, e code_group_members liga grupo a código.
 3. A citação é posição de caractere no texto do documento. O trecho sai com:
    substr(d.plain_text, c.start_pos + 1, c.end_pos - c.start_pos)
+   Exceção: num PDF, a citação por área (figura, tabela, página digitalizada)
+   tem a coluna area preenchida, um JSON com page (do zero) e x1, y1, x2, y2 em
+   pontos do PDF; ela não tem texto, e start_pos = end_pos.
 
 Tabelas: project_meta, documents(plain_text), codes(parent_id), code_groups,
-code_group_members(group_id, code_id), codings(document_id, code_id, start_pos, end_pos),
-notes(scope, document_id, start_pos, end_pos, anchor_status)
+code_group_members(group_id, code_id), codings(document_id, code_id, start_pos, end_pos, area),
+notes(scope, document_id, start_pos, end_pos, anchor_status, area)
 
 Consultas de exemplo:
 
@@ -380,7 +425,9 @@ LEFT JOIN codings g ON g.code_id = c.id
 GROUP BY c.id ORDER BY usos DESC;
 
 -- todos os trechos de um código
-SELECT d.name, substr(d.plain_text, g.start_pos + 1, g.end_pos - g.start_pos) AS trecho
+SELECT d.name, CASE WHEN g.area IS NULL
+  THEN substr(d.plain_text, g.start_pos + 1, g.end_pos - g.start_pos)
+  ELSE 'área, página ' || (json_extract(g.area, '$.page') + 1) END AS trecho
 FROM codings g JOIN documents d ON d.id = g.document_id
 JOIN codes c ON c.id = g.code_id WHERE c.name = 'NOME DO CÓDIGO';
 
