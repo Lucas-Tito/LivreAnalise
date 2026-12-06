@@ -132,7 +132,6 @@ export const IPC = {
   },
   app: {
     textDirty: 'app:text-dirty',
-    memoDirty: 'app:memo-dirty',
     closeRequested: 'app:close-requested',
     confirmClose: 'app:confirm-close'
   }
@@ -225,7 +224,6 @@ export interface Api {
   }
   app: {
     setTextDirty: (dirty: boolean) => void
-    setMemoDirty: (dirty: boolean) => void
     onCloseRequested: (listener: () => void) => () => void
     confirmClose: () => void
   }

@@ -58,7 +58,6 @@ import { CodeDialog, type CodeDialogValue } from './CodeDialog'
 import { SimplePromptDialog } from './SimplePromptDialog'
 import { CollectionMembersDialog } from './CollectionMembersDialog'
 import { CategoryCodesDialog } from './CategoryCodesDialog'
-import { MemoDialog, type MemoTarget } from './MemoDialog'
 import { SearchButton, SearchField } from './SearchField'
 import { randomColor } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
@@ -116,7 +115,6 @@ type DropIntent =
 type DropKind = 'up' | 'down' | 'group' | 'inside' | 'root' | 'same'
 
 export function CodesPanel({ onViewCode }: Props): JSX.Element {
-  const [memoTarget, setMemoTarget] = useState<MemoTarget | null>(null)
   const codes = useAppStore((s) => s.codes)
   const collections = useAppStore((s) => s.collections)
   const collectionMembers = useAppStore((s) => s.collectionMembers)
@@ -153,11 +151,15 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     mode: 'create' | 'edit' | 'child'
     code?: CodeWithCount
   } | null>(null)
+  // Editar categoria ou grupo: nome e Descrição, no mesmo diálogo do código.
+  const [descEdit, setDescEdit] = useState<
+    | { kind: 'categoria'; code: CodeWithCount }
+    | { kind: 'grupo'; collection: Collection }
+    | null
+  >(null)
   const [prompt, setPrompt] = useState<
     | { kind: 'newGroup' }
     | { kind: 'newCategory' }
-    | { kind: 'renameCollection'; collection: Collection }
-    | { kind: 'renameCategory'; code: CodeWithCount }
     | { kind: 'groupFromCode'; code: CodeWithCount; collectionId?: number }
     | { kind: 'collectionFromGroup'; code: CodeWithCount }
     | null
@@ -752,16 +754,28 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     }
   }
 
+  const handleDescEdit = async (value: CodeDialogValue): Promise<boolean> => {
+    if (!descEdit) return false
+    try {
+      const description = value.description || null
+      if (descEdit.kind === 'categoria') {
+        await updateCode({ id: descEdit.code.id, name: value.name, description })
+      } else {
+        await updateCollection({ id: descEdit.collection.id, name: value.name, description })
+      }
+      return true
+    } catch (err) {
+      flashNotice(mensagemDeErro(err, `Não foi possível salvar ${descEdit.kind === 'categoria' ? 'a categoria' : 'o grupo'}.`))
+      return false
+    }
+  }
+
   const handlePrompt = async (name: string): Promise<void> => {
     if (!prompt) return
     if (prompt.kind === 'newGroup') {
       await createCollection({ name })
     } else if (prompt.kind === 'newCategory') {
       await createCode({ name, color: randomColor(), isCategory: true })
-    } else if (prompt.kind === 'renameCollection') {
-      await updateCollection({ id: prompt.collection.id, name })
-    } else if (prompt.kind === 'renameCategory') {
-      await updateCode({ id: prompt.code.id, name })
     } else if (prompt.kind === 'groupFromCode') {
       await createGroup({
         name,
@@ -966,7 +980,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                   />
                 )}
                 <span className="truncate">{node.code.name}</span>
-                {node.code.memo && <span title="Possui memo" aria-label="Possui memo" className="text-xs text-muted-foreground">✎</span>}
                 {node.code.usageCount > 0 && (
                   <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">
                     {node.code.usageCount}
@@ -983,7 +996,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => setMemoTarget({ id: node.code.id, name: node.code.name, kind: isCategory ? 'categoria' : 'código', memo: node.code.memo ?? '' })}>Abrir memo</DropdownMenuItem>
                   {(!isCategory || node.code.usageCount > 0) && <DropdownMenuItem onClick={() => onViewCode(node.code)}>
                     <List className="h-4 w-4" /> Ver trechos
                   </DropdownMenuItem>}
@@ -1044,17 +1056,16 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                       <FolderMinus className="h-4 w-4" /> Remover do grupo
                     </DropdownMenuItem>
                   )}
-                  {/* Categoria só se renomeia: cor e descrição são do código,
-                      que é o que recebe citação. */}
+                  {/* Categoria edita nome e Descrição; a cor é do código, que é
+                      o que recebe citação. */}
                   <DropdownMenuItem
                     onClick={() =>
                       isCategory
-                        ? setPrompt({ kind: 'renameCategory', code: node.code })
+                        ? setDescEdit({ kind: 'categoria', code: node.code })
                         : setDialogState({ mode: 'edit', code: node.code })
                     }
                   >
-                    <Pencil className="h-4 w-4" />{' '}
-                    {isCategory ? 'Renomear' : 'Editar'}
+                    <Pencil className="h-4 w-4" /> Editar
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"
@@ -1077,7 +1088,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem onClick={() => setMemoTarget({ id: node.code.id, name: node.code.name, kind: isCategory ? 'categoria' : 'código', memo: node.code.memo ?? '' })}>Abrir memo</ContextMenuItem>
             <ContextMenuItem
               onClick={() => setDialogState({ mode: 'create' })}
             >
@@ -1239,12 +1249,12 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                         <button
                           className="flex min-w-0 flex-1 items-center gap-2 text-left font-medium"
                           onClick={() => setMembersCollection(node.collection)}
+                          title={node.collection.description ?? undefined}
                         >
                           <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
                           <span className="truncate">
                             {node.collection.name}
                           </span>
-                          {node.collection.memo && <span title="Possui memo" aria-label="Possui memo" className="text-xs text-muted-foreground">✎</span>}
                         </button>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -1253,7 +1263,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => setMemoTarget({ id: node.collection.id, name: node.collection.name, kind: 'grupo', memo: node.collection.memo ?? '' })}>Abrir memo</DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() =>
                                 setMembersCollection(node.collection)
@@ -1263,13 +1272,10 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() =>
-                                setPrompt({
-                                  kind: 'renameCollection',
-                                  collection: node.collection
-                                })
+                                setDescEdit({ kind: 'grupo', collection: node.collection })
                               }
                             >
-                              <Pencil className="h-4 w-4" /> Renomear
+                              <Pencil className="h-4 w-4" /> Editar
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               className="text-destructive focus:text-destructive"
@@ -1290,7 +1296,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                       </div>
                       </ContextMenuTrigger>
                       <ContextMenuContent>
-                        <ContextMenuItem onClick={() => setMemoTarget({ id: node.collection.id, name: node.collection.name, kind: 'grupo', memo: node.collection.memo ?? '' })}>Abrir memo</ContextMenuItem>
                       </ContextMenuContent>
                       </ContextMenu>
                       {!isCollapsed && (
@@ -1351,7 +1356,6 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         </div>
       )}
 
-      {memoTarget && <MemoDialog target={memoTarget} onClose={() => setMemoTarget(null)} />}
       <CodeDialog
         open={dialogState !== null}
         onOpenChange={(o) => !o && setDialogState(null)}
@@ -1374,6 +1378,21 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         onSubmit={handleSubmit}
       />
 
+      <CodeDialog
+        kind={descEdit?.kind ?? 'categoria'}
+        open={descEdit !== null}
+        onOpenChange={(o) => !o && setDescEdit(null)}
+        title={descEdit?.kind === 'grupo' ? 'Editar grupo' : 'Editar categoria'}
+        initial={
+          descEdit?.kind === 'grupo'
+            ? { name: descEdit.collection.name, description: descEdit.collection.description ?? '' }
+            : descEdit
+              ? { name: descEdit.code.name, description: descEdit.code.description ?? '' }
+              : undefined
+        }
+        onSubmit={handleDescEdit}
+      />
+
       <SimplePromptDialog
         open={prompt !== null}
         onOpenChange={(o) => !o && setPrompt(null)}
@@ -1382,28 +1401,18 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
             ? 'Novo grupo'
             : prompt?.kind === 'newCategory'
             ? 'Nova categoria'
-            : prompt?.kind === 'renameCollection'
-            ? 'Renomear grupo'
-            : prompt?.kind === 'renameCategory'
-              ? 'Renomear categoria'
-              : prompt?.kind === 'groupFromCode'
+            : prompt?.kind === 'groupFromCode'
               ? `Nova categoria com "${prompt.code.name}"`
               : prompt?.kind === 'collectionFromGroup'
                 ? `Novo grupo com "${prompt.code.name}"`
                 : ''
         }
         label={
-          prompt?.kind === 'newCategory' || prompt?.kind === 'groupFromCode' || prompt?.kind === 'renameCategory'
+          prompt?.kind === 'newCategory' || prompt?.kind === 'groupFromCode'
             ? 'Nome da categoria'
             : 'Nome do grupo'
         }
-        initialValue={
-          prompt?.kind === 'renameCollection'
-            ? prompt.collection.name
-            : prompt?.kind === 'renameCategory'
-              ? prompt.code.name
-              : ''
-        }
+        initialValue=""
         onSubmit={handlePrompt}
       />
 

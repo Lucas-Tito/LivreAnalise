@@ -50,6 +50,13 @@ function contagem(codings: Coding[]): Map<number, number> {
   return total
 }
 
+// A Descrição de código, categoria e grupo vai logo abaixo do nome: é o que
+// diz à IA o que cada um significa na análise.
+function linhaDaDescricao(descricao: string | null | undefined): string | null {
+  const texto = descricao?.trim()
+  return texto ? `Descrição: ${sanearNota(texto)}` : null
+}
+
 function linhaDoCodigo(
   node: CodeNode,
   usos: Map<number, number>,
@@ -60,6 +67,8 @@ function linhaDoCodigo(
   const uso = usos.get(node.code.id) ?? 0
   const sufixo = categoria ? ' (categoria)' : uso > 0 ? ` — ${uso} citações` : ''
   const linhas = [`${recuo}- ${node.code.name}${sufixo}`]
+  const descricao = linhaDaDescricao(node.code.description)
+  if (descricao) linhas.push(`${recuo}  ${descricao}`)
   for (const filho of node.children) {
     linhas.push(...linhaDoCodigo(filho, usos, nivel + 1))
   }
@@ -78,6 +87,8 @@ export function buildStructureSection(
 
   for (const grupo of arvore.collections) {
     linhas.push(`### Grupo: ${grupo.collection.name}`)
+    const descricao = linhaDaDescricao(grupo.collection.description)
+    if (descricao) linhas.push(descricao)
     if (grupo.children.length === 0) linhas.push('_(vazio)_')
     for (const filho of grupo.children) linhas.push(...linhaDoCodigo(filho, usos, 0))
     linhas.push('')

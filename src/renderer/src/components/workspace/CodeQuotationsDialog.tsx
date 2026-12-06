@@ -13,7 +13,6 @@ import { casaBusca } from '@shared/busca'
 import { SearchButton, SearchField } from './SearchField'
 import type { CodeWithCount, CodingWithCode } from '@shared/types'
 import { areaLabel } from '@shared/pdfArea'
-import { MemoEditor } from './MemoDialog'
 
 interface Props {
   code: CodeWithCount | null
@@ -27,7 +26,6 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
   const [aviso, setAviso] = useState<string | null>(null)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [termo, setTermo] = useState('')
-  const [memoOpen, setMemoOpen] = useState(false)
   const fecharBusca = (): void => {
     setBuscaAberta(false)
     setTermo('')
@@ -68,10 +66,7 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
   }, [code, somenteDocumento, termo])
 
   useEffect(() => {
-    if (!code) {
-      fecharBusca()
-      setMemoOpen(false)
-    }
+    if (!code) fecharBusca()
   }, [code])
 
   const docName = (id: number): string =>
@@ -115,7 +110,7 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
   }
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (memoOpen || e.defaultPrevented || e.nativeEvent.isComposing) return
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return
     const target = e.target as HTMLElement
     const searching = buscaAberta && target.tagName === 'INPUT'
     const inResults = listaRef.current?.contains(target)
@@ -130,18 +125,13 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
   }
 
   return (
-    <Dialog open={code !== null} onOpenChange={(open) => {
-      void (async () => {
-        if (!open && memoOpen && !(await useAppStore.getState().sairDoMemo?.())) return
-        onOpenChange(open)
-      })()
-    }}>
+    <Dialog open={code !== null} onOpenChange={onOpenChange}>
       <DialogContent
-        className={memoOpen ? 'flex h-[80vh] max-h-[90vh] w-[90vw] max-w-4xl flex-col' : 'max-w-2xl'}
+        className="max-w-2xl"
         onKeyDown={onKeyDown}
         onEscapeKeyDown={(e) => {
           // Esc com a busca aberta fecha só a busca, não o diálogo inteiro.
-          if (!memoOpen && buscaAberta) {
+          if (buscaAberta) {
             e.preventDefault()
             fecharBusca()
           }
@@ -158,15 +148,6 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
             Trechos de "{code?.name}" ({visiveis.length})
           </DialogTitle>
         </DialogHeader>
-        <div className="flex gap-2">
-          <Button size="sm" variant={memoOpen ? 'outline' : 'secondary'} onClick={() => {
-            if (memoOpen) void useAppStore.getState().sairDoMemo?.()
-          }}>Trechos</Button>
-          <Button size="sm" variant={memoOpen ? 'secondary' : 'outline'} onClick={() => setMemoOpen(true)}>Memo{code?.memo ? ' •' : ''}</Button>
-        </div>
-        {memoOpen && code ? (
-          <MemoEditor target={{ id: code.id, name: code.name, kind: code.isCategory ? 'categoria' : 'código', memo: code.memo ?? '' }} onClose={() => setMemoOpen(false)} showHint />
-        ) : <>
 
         <div className="flex min-w-0 items-start gap-3">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">
@@ -284,7 +265,6 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
             ))
           )}
         </div>
-        </>}
       </DialogContent>
     </Dialog>
   )

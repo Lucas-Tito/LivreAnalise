@@ -14,10 +14,6 @@ material analisado é entrevista com participante identificável.
      codigos a esquerda e as etiquetas alinhadas na margem direita.
      Arraste o print aqui ao editar o README pelo GitHub. -->
 
-## Abrir um projeto da série 0.7.x na 0.8.0
-
-Ao abrir ou restaurar um projeto antigo, o aplicativo pede confirmação antes de converter o arquivo. Cancelar mantém o formato anterior. Ao confirmar, o LivreAnalise cria e verifica uma cópia no formato original na pasta `<nome>.liva-versoes`, ao lado do destino. Se a cópia falhar, a conversão é interrompida. Para voltar à versão anterior, copie o arquivo identificado como `premigracao` para outra pasta e abra essa cópia com o aplicativo antigo. Alterações feitas depois da conversão ficam no projeto atualizado.
-
 ## Download
 
 Os instaladores de cada versão ficam na

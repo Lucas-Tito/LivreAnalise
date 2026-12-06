@@ -71,7 +71,6 @@ CREATE TABLE IF NOT EXISTS codes (
   name TEXT NOT NULL,
   color TEXT NOT NULL DEFAULT '#2563eb',
   description TEXT,
-  memo TEXT NOT NULL DEFAULT '',
   is_category INTEGER NOT NULL DEFAULT 0,
   parent_id INTEGER REFERENCES codes(id) ON DELETE CASCADE,
   sort_order INTEGER NOT NULL DEFAULT 0,
@@ -83,7 +82,6 @@ CREATE TABLE IF NOT EXISTS code_groups (
   guid TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   description TEXT,
-  memo TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 

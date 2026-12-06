@@ -12,26 +12,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAppStore } from '@/stores/appStore'
 import type { Collection } from '@shared/types'
-import { MemoEditor } from './MemoDialog'
 
 interface Props {
   collection: Collection | null
   onOpenChange: (open: boolean) => void
 }
 
-export function CollectionMembersDialog({ collection: requested, onOpenChange }: Props): JSX.Element {
+export function CollectionMembersDialog({ collection, onOpenChange }: Props): JSX.Element {
   const codes = useAppStore((s) => s.codes)
-  const collections = useAppStore((s) => s.collections)
   const addCollectionMember = useAppStore((s) => s.addCollectionMember)
   const removeCollectionMember = useAppStore((s) => s.removeCollectionMember)
   const [members, setMembers] = useState<Set<number>>(new Set())
   const [filter, setFilter] = useState('')
-  const [memoOpen, setMemoOpen] = useState(false)
-  const current = collections.find((item) => item.id === requested?.id)
-  const collection = current ?? (memoOpen ? requested : null)
-  useEffect(() => {
-    if (requested && !current && !memoOpen) onOpenChange(false)
-  }, [requested, current, memoOpen, onOpenChange])
 
   useEffect(() => {
     if (collection) {
@@ -60,25 +52,11 @@ export function CollectionMembersDialog({ collection: requested, onOpenChange }:
   const filtered = codes.filter((c) => casaBusca(c.name, filter))
 
   return (
-    <Dialog open={collection !== null} onOpenChange={(open) => {
-      void (async () => {
-        if (!open && memoOpen && !(await useAppStore.getState().sairDoMemo?.())) return
-        onOpenChange(open)
-      })()
-    }}>
-      <DialogContent className={memoOpen ? 'flex h-[80vh] max-h-[90vh] w-[90vw] max-w-4xl flex-col' : undefined}>
+    <Dialog open={collection !== null} onOpenChange={onOpenChange}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Códigos e categorias no grupo "{collection?.name}"</DialogTitle>
         </DialogHeader>
-        <div className="flex gap-2">
-          <Button size="sm" variant={memoOpen ? 'outline' : 'secondary'} onClick={() => {
-            if (memoOpen) void useAppStore.getState().sairDoMemo?.()
-          }}>Códigos e categorias</Button>
-          <Button size="sm" variant={memoOpen ? 'secondary' : 'outline'} onClick={() => setMemoOpen(true)}>Memo{(collections.find((c) => c.id === collection?.id)?.memo ?? collection?.memo) ? ' •' : ''}</Button>
-        </div>
-        {memoOpen && collection ? (
-          <MemoEditor target={{ id: collection.id, name: collection.name, kind: 'grupo', memo: collections.find((c) => c.id === collection.id)?.memo ?? collection.memo ?? '' }} onClose={() => setMemoOpen(false)} showHint unavailable={!current} />
-        ) : <>
         <Input
           placeholder="Filtrar códigos e categorias..."
           value={filter}
@@ -113,7 +91,6 @@ export function CollectionMembersDialog({ collection: requested, onOpenChange }:
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>Concluir</Button>
         </DialogFooter>
-        </>}
       </DialogContent>
     </Dialog>
   )

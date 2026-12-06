@@ -131,7 +131,6 @@ const api: Api = {
   },
   app: {
     setTextDirty: (dirty) => ipcRenderer.send(IPC.app.textDirty, dirty),
-    setMemoDirty: (dirty) => ipcRenderer.send(IPC.app.memoDirty, dirty),
     onCloseRequested: (listener) => {
       const handler = (): void => listener()
       ipcRenderer.on(IPC.app.closeRequested, handler)

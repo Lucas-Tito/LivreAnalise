@@ -96,6 +96,22 @@ describe('buildStructureSection', () => {
     expect(saida).toContain('  - codigo filho — 1 citações')
   })
 
+  it('puts the description of group, category and code right below the name', () => {
+    const categoria = { ...code(1, 'GRUPO'), description: 'Tudo o que é\nconceito' }
+    const filho = { ...code(2, 'codigo filho', 1), description: '« usar » em falas' }
+    const saida = buildStructureSection(
+      [categoria, filho, code(3, 'sem descricao', 1)],
+      [{ ...colecao, description: 'Eixo teórico' }],
+      [membro],
+      []
+    )
+    expect(saida).toContain('### Grupo: Conceituação\nDescrição: Eixo teórico\n')
+    expect(saida).toContain('- GRUPO (categoria)\n  Descrição: Tudo o que é conceito\n')
+    expect(saida).toContain('  - codigo filho\n    Descrição: " usar " em falas\n')
+    expect(saida).toContain('  - sem descricao\n')
+    expect(saida).not.toContain('sem descricao\n    Descrição')
+  })
+
   it('marks an empty collection instead of hiding it', () => {
     expect(buildStructureSection([], [colecao], [], [])).toContain('_(vazio)_')
   })

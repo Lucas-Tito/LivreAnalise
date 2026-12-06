@@ -7,7 +7,7 @@ import { CODINGS_UNIQUE_TEXT_SPAN_DDL, DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL
  * versionamento, não têm carimbo (`user_version = 0`) e correspondem à
  * versão 1.
  */
-export const CURRENT_SCHEMA_VERSION = 6
+export const CURRENT_SCHEMA_VERSION = 5
 
 export interface Migration {
   version: number
@@ -59,18 +59,6 @@ export const MIGRATIONS: Migration[] = [
         raw.exec('ALTER TABLE codes ADD COLUMN is_category INTEGER NOT NULL DEFAULT 0')
       }
       raw.exec('UPDATE codes SET is_category = 1 WHERE id IN (SELECT parent_id FROM codes WHERE parent_id IS NOT NULL)')
-    }
-  },
-  {
-    version: 6,
-    description: 'adiciona memos de códigos, categorias e grupos',
-    up: (raw) => {
-      for (const table of ['codes', 'code_groups']) {
-        const columns = raw.pragma(`table_info(${table})`) as { name: string }[]
-        if (!columns.some((column) => column.name === 'memo')) {
-          raw.exec(`ALTER TABLE ${table} ADD COLUMN memo TEXT NOT NULL DEFAULT ''`)
-        }
-      }
     }
   }
 ]
