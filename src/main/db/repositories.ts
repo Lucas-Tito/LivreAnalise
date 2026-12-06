@@ -1,4 +1,5 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
+import { createHash } from 'crypto'
 import { v4 as uuid } from 'uuid'
 import type {
   Code,
@@ -34,6 +35,7 @@ import {
   collections,
   codes,
   codings,
+  documentFiles,
   documents,
   notes
 } from './schema'
@@ -92,28 +94,53 @@ export function getDocument(id: number): DocumentWithText | null {
   return (row as DocumentWithText) ?? null
 }
 
+export interface DocumentFileInput {
+  mimeType: string
+  data: Uint8Array
+}
+
 export function createDocument(input: {
   name: string
   plainText: string
   originalFormat: string
   sourceFilename?: string | null
+  /** O arquivo original, para o formato que é exibido como é (o PDF). */
+  file?: DocumentFileInput | null
 }): DocumentRecord {
   const db = getDb()
   const guid = uuid()
-  const res = db
-    .insert(documents)
-    .values({
-      guid,
-      name: input.name,
-      plainText: input.plainText,
-      originalFormat: input.originalFormat,
-      sourceFilename: input.sourceFilename ?? null,
-      charCount: input.plainText.length
-    })
-    .run()
-  const created = getDocument(Number(res.lastInsertRowid)) as DocumentWithText
+  const fileRow = (documentId: number): typeof documentFiles.$inferInsert | null =>
+    input.file
+      ? {
+          documentId,
+          mimeType: input.file.mimeType,
+          data: Buffer.from(input.file.data),
+          sha256: createHash('sha256').update(input.file.data).digest('hex')
+        }
+      : null
+  // Documento e arquivo entram juntos: um PDF sem os bytes não teria o que
+  // mostrar, e o texto sozinho pareceria um documento de texto qualquer.
+  const id = db.transaction((tx) => {
+    const res = tx
+      .insert(documents)
+      .values({
+        guid,
+        name: input.name,
+        plainText: input.plainText,
+        originalFormat: input.originalFormat,
+        sourceFilename: input.sourceFilename ?? null,
+        charCount: input.plainText.length
+      })
+      .run()
+    const newId = Number(res.lastInsertRowid)
+    const file = fileRow(newId)
+    if (file) tx.insert(documentFiles).values(file).run()
+    return newId
+  })
+  const created = getDocument(id) as DocumentWithText
   touchProject()
   const snapshot = { ...created }
+  const snapshotFile = fileRow(id)
   pushHistory({
     label: `importar "${created.name}"`,
     undo: () => {
@@ -121,11 +148,25 @@ export function createDocument(input: {
       touchProject()
     },
     redo: () => {
-      getDb().insert(documents).values(snapshot).onConflictDoNothing().run()
+      getDb().transaction((tx) => {
+        tx.insert(documents).values(snapshot).onConflictDoNothing().run()
+        if (snapshotFile) tx.insert(documentFiles).values(snapshotFile).onConflictDoNothing().run()
+      })
       touchProject()
     }
   })
   return created as DocumentRecord
+}
+
+/** Bytes do arquivo original do documento, ou null quando ele é só texto. */
+export function getDocumentFile(id: number): { mimeType: string; data: Uint8Array } | null {
+  const row = getDb()
+    .select({ mimeType: documentFiles.mimeType, data: documentFiles.data })
+    .from(documentFiles)
+    .where(eq(documentFiles.documentId, id))
+    .get()
+  if (!row) return null
+  return { mimeType: row.mimeType, data: new Uint8Array(row.data) }
 }
 
 export function renameDocument(id: number, name: string): void {
@@ -149,9 +190,38 @@ export function renameDocument(id: number, name: string): void {
 }
 
 export function updateDocumentText(id: number, newText: string): void {
-  const db = getDb()
   const current = getDocument(id)
   if (!current) return
+  // O texto de um PDF vem do arquivo: editá-lo desalinharia as citações das
+  // palavras que a página mostra. A interface nem oferece; isto é a garantia.
+  if (current.originalFormat === 'pdf') {
+    throw new Error('O texto de um PDF não pode ser editado.')
+  }
+  applyDocumentText(current, newText, { history: true })
+}
+
+/**
+ * Troca o texto guardado de um PDF pelo que o leitor extraiu agora, levando
+ * citações e notas junto. Só acontece quando a extração mudou (o pdf.js foi
+ * atualizado, por exemplo): o texto guardado é o que as posições das citações
+ * medem, e o leitor desenha as citações sobre o texto que ele extrai. Não entra
+ * no desfazer, porque desfazer devolveria as posições que não batem mais.
+ */
+export function reconcilePdfText(id: number, extractedText: string): boolean {
+  const current = getDocument(id)
+  if (!current || current.originalFormat !== 'pdf') return false
+  if (current.plainText === extractedText) return false
+  applyDocumentText(current, extractedText, { history: false })
+  return true
+}
+
+function applyDocumentText(
+  current: DocumentWithText,
+  newText: string,
+  options: { history: boolean }
+): void {
+  const db = getDb()
+  const id = current.id
   const oldText = current.plainText
   const beforeCodings = (db.select().from(codings).where(eq(codings.documentId, id)).all() as Array<typeof codings.$inferSelect>)
   const beforeNotes = (db.select().from(notes).where(eq(notes.documentId, id)).all() as Array<typeof notes.$inferSelect>)
@@ -258,6 +328,7 @@ export function updateDocumentText(id: number, newText: string): void {
     }
   })
   touchProject()
+  if (!options.history) return
   const afterCodings = (getDb().select().from(codings).where(eq(codings.documentId, id)).all() as Array<typeof codings.$inferSelect>)
   const afterNotes = (getDb().select().from(notes).where(eq(notes.documentId, id)).all() as Array<typeof notes.$inferSelect>)
   const docName = current.name
@@ -293,6 +364,9 @@ export function deleteDocument(id: number): void {
   const snapshot = getDocument(id)
   const snapshotCodings = (db.select().from(codings).where(eq(codings.documentId, id)).all() as Array<typeof codings.$inferSelect>)
   const snapshotNotes = (db.select().from(notes).where(eq(notes.documentId, id)).all() as Array<typeof notes.$inferSelect>)
+  // O arquivo sai junto por cascata; sem guardá-lo, desfazer a exclusão
+  // traria de volta um PDF sem página nenhuma para mostrar.
+  const snapshotFile = db.select().from(documentFiles).where(eq(documentFiles.documentId, id)).get()
   db.delete(documents).where(eq(documents.id, id)).run()
   touchProject()
   if (!snapshot) return
@@ -303,6 +377,7 @@ export function deleteDocument(id: number): void {
       const db2 = getDb()
       db2.transaction((tx) => {
         tx.insert(documents).values(snapshot).onConflictDoNothing().run()
+        if (snapshotFile) tx.insert(documentFiles).values(snapshotFile).onConflictDoNothing().run()
         for (const r of snapshotCodings) tx.insert(codings).values(r).onConflictDoNothing().run()
         for (const r of snapshotNotes) tx.insert(notes).values(r).onConflictDoNothing().run()
       })

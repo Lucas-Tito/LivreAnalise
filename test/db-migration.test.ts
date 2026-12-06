@@ -186,6 +186,39 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     }
   })
 
+  it('projeto da versão 2 ganha a tabela do PDF e mantém o que tinha', () => {
+    const path = join(tempDir, 'v2.liva')
+    const raw = new Database!(path)
+    raw.exec(migrateTestDdl())
+    raw.exec(`CREATE TABLE notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, guid TEXT NOT NULL UNIQUE, title TEXT,
+      body TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL,
+      document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
+      start_pos INTEGER, end_pos INTEGER, anchor_status TEXT NOT NULL DEFAULT 'attached',
+      anchor_text TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`)
+    raw
+      .prepare(
+        "INSERT INTO documents (guid, name, plain_text, original_format, char_count) VALUES ('g-doc', 'Doc', 'conteúdo', 'txt', 8)"
+      )
+      .run()
+    raw.pragma('user_version = 2')
+    raw.close()
+
+    db.openDatabase(path)
+
+    expect(migrate.getSchemaVersion(db.getRaw())).toBe(3)
+    expect(repos.listDocuments().map((d) => d.name)).toEqual(['Doc'])
+    const pdf = repos.createDocument({
+      name: 'Artigo',
+      plainText: 'texto do pdf',
+      originalFormat: 'pdf',
+      file: { mimeType: 'application/pdf', data: new Uint8Array([37, 80, 68, 70]) }
+    })
+    expect(repos.getDocumentFile(pdf.id)?.data).toEqual(new Uint8Array([37, 80, 68, 70]))
+  })
+
   it('migra um projeto legado completo sem perder código, citação nem coleção', () => {
     const path = join(tempDir, 'completo.liva')
     const raw = new Database!(path)
