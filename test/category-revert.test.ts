@@ -29,6 +29,20 @@ describe.skipIf(!nativeOk)('categoria que fica sem filhos', () => {
     db.openDatabase(':memory:')
   })
 
+  it('categoria não recebe citação de área', () => {
+    const cat = repos.createCode({ name: 'Cat', color: '#111', isCategory: true })
+    const doc = repos.createDocument({ name: 'D', plainText: 'abc', originalFormat: 'txt', sourceFilename: 'd.txt' })
+    expect(() =>
+      repos.createCoding({
+        documentId: doc.id,
+        codeId: cat.id,
+        startPos: 0,
+        endPos: 0,
+        area: { page: 0, x1: 10, y1: 10, x2: 50, y2: 50 }
+      })
+    ).toThrow('Categorias não recebem citações')
+  })
+
   it('categoria criada vazia continua categoria', () => {
     const cat = repos.createCode({ name: 'Vazia', color: '#111', isCategory: true })
     expect(isCategory(cat.id)).toBe(true)

@@ -1098,13 +1098,14 @@ function getCoding(id: number): Coding {
 }
 
 export function createCoding(input: CreateCodingInput): Coding {
-  if (input.area) return createAreaCoding(input, input.area)
+  // vale para texto e para área: a checagem vem antes de escolher o caminho
   const db = getDb()
   const code = getCode(input.codeId)
   if (!code) throw new Error('Código não encontrado.')
   if (code.isCategory || db.select({ id: codes.id }).from(codes).where(eq(codes.parentId, input.codeId)).get()) {
     throw new Error('Categorias não recebem citações. Escolha um código dentro da categoria.')
   }
+  if (input.area) return createAreaCoding(input, input.area)
   const beforeRows = (db.select().from(codings).where(
     and(eq(codings.documentId, input.documentId), eq(codings.codeId, input.codeId))
   ).all() as Array<typeof codings.$inferSelect>)
