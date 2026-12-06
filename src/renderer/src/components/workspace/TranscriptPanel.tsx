@@ -1,5 +1,5 @@
 import { type JSX, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, FileText, Pencil, Save, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileText, MessageSquare, Pencil, Save, Search, X } from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { useZoomStore } from '@/stores/zoomStore'
 import {
@@ -17,6 +17,8 @@ import { applyCodingAdjustments } from '@shared/editAdjust'
 import { formatCount } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { CodeLane, type Bar } from './CodeLane'
+import { ExcerptPopover } from './ExcerptPopover'
+import { groupNoteMarks, noteExcerptAction, snapToLine, type NoteMark } from '@/lib/noteMarks'
 import { SelectionActions, type PendingSelection } from './SelectionActions'
 import type { CodeWithCount } from '@shared/types'
 
@@ -51,6 +53,7 @@ export function TranscriptPanel(): JSX.Element {
   const registerTextoAcoes = useAppStore((s) => s.registerTextoAcoes)
   const podeSairDoTexto = useAppStore((s) => s.podeSairDoTexto)
   const documentNotes = useAppStore((s) => s.documentNotes)
+  const openNoteEditor = useAppStore((s) => s.openNoteEditor)
   const navigateNoteId = useAppStore((s) => s.navigateNoteId)
   const clearNavigateNote = useAppStore((s) => s.clearNavigateNote)
   const locateCodingId = useAppStore((s) => s.locateCodingId)
@@ -63,6 +66,13 @@ export function TranscriptPanel(): JSX.Element {
   const backdropRef = useRef<HTMLDivElement>(null)
   const [pending, setPending] = useState<PendingSelection | null>(null)
   const [bars, setBars] = useState<Bar[]>([])
+  // Coluna de comentários: um balão por linha de citação com nota.
+  const [noteMarks, setNoteMarks] = useState<NoteMark[]>([])
+  const [hoverNoteIds, setHoverNoteIds] = useState<number[]>([])
+  const [excerptMenu, setExcerptMenu] = useState<{
+    x: number; y: number; codingIds: number[]; noteIds: number[]
+  } | null>(null)
+  const closeExcerptMenu = useCallback(() => setExcerptMenu(null), [])
   const [columnCount, setColumnCount] = useState(1)
   const columnFloorRef = useRef(1)
   const [hoverCoding, setHoverCoding] = useState<number | null>(null)
@@ -391,7 +401,24 @@ export function TranscriptPanel(): JSX.Element {
     columnFloorRef.current = layout.columnCount
     setBars(layout.bars)
     setColumnCount(layout.columnCount)
-  }, [codings, codeMap, lineRows])
+
+    // Um balão por linha de citação com nota: o meio do trecho vai para o
+    // centro da linha visual mais próxima (ver snapToLine).
+    const spans = Array.from(textEl.querySelectorAll<HTMLElement>('[data-pos]'))
+      .map((el) => ({ el, pos: Number(el.dataset.pos) }))
+    const marks = noteAnchors.flatMap((n) => {
+      const centers: number[] = []
+      for (const { el, pos } of spans) {
+        if (pos < n.start || pos >= n.end) continue
+        for (const r of Array.from(el.getClientRects())) {
+          if (r.height > 0) centers.push((r.top + r.bottom) / 2 - containerTop + scrollTop)
+        }
+      }
+      const top = snapToLine(centers)
+      return top == null ? [] : [{ id: n.id, top }]
+    })
+    setNoteMarks(groupNoteMarks(marks))
+  }, [codings, codeMap, lineRows, noteAnchors])
 
   useLayoutEffect(() => {
     if (editing) syncScroll()
@@ -410,6 +437,20 @@ export function TranscriptPanel(): JSX.Element {
     ro.observe(textEl)
     return () => ro.disconnect()
   }, [measure, text, zoom, currentDocument?.id])
+
+  // Trecho com nota: uma nota só abre direto; com mais de uma coisa no trecho
+  // (notas e códigos), o menu deixa escolher.
+  const activateNoteExcerpt = (codingIds: number[], noteIds: number[], x: number, y: number): void => {
+    if (dragging) return
+    setPending(null)
+    setExcerptMenu(null)
+    if (noteExcerptAction(codingIds, noteIds) === 'note') {
+      setSelectedCodingId(null)
+      openNoteEditor(noteIds[0])
+    } else {
+      setExcerptMenu({ x, y, codingIds, noteIds })
+    }
+  }
 
   const handleMouseUp = (): void => {
     if (dragging) return
@@ -694,6 +735,52 @@ export function TranscriptPanel(): JSX.Element {
           onClick={() => setSelectedCodingId(null)}
         >
           <div className="flex">
+          {/* Coluna de comentários: um balão por linha de citação com nota. O
+              pontilhado no texto marca as palavras exatas; o balão abre a nota
+              direto, ou escolhe entre as notas da mesma linha. */}
+          <div className="relative w-7 shrink-0 self-stretch">
+            {noteMarks.map((mark) => {
+              const active = mark.ids.some((id) => hoverNoteIds.includes(id))
+              const single = mark.ids.length === 1
+                ? documentNotes.find((n) => n.id === mark.ids[0])
+                : undefined
+              return (
+                <button
+                  key={mark.ids.join('-')}
+                  type="button"
+                  title={
+                    single?.title?.trim()
+                      ? single.title.trim()
+                      : mark.ids.length > 1
+                        ? `${mark.ids.length} notas — clique para escolher`
+                        : 'Abrir nota'
+                  }
+                  aria-label={mark.ids.length > 1 ? `Escolher entre ${mark.ids.length} notas` : 'Abrir nota'}
+                  className={`absolute rounded p-1 transition-colors ${
+                    active
+                      ? 'bg-amber-400/40 text-amber-600 dark:text-amber-300'
+                      : 'bg-amber-400/15 text-amber-600/80 ring-1 ring-amber-500/40 hover:bg-amber-400/30 hover:text-amber-600 dark:text-amber-400/90 dark:hover:text-amber-300'
+                  }`}
+                  // o ponto medido é o centro de uma linha visual: o translate
+                  // de -50% põe o centro do balão em cima dela
+                  style={{ top: mark.top, left: '50%', transform: 'translate(-50%, -50%)' }}
+                  onMouseEnter={() => setHoverNoteIds(mark.ids)}
+                  onMouseLeave={() => setHoverNoteIds([])}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    activateNoteExcerpt([], mark.ids, e.clientX, e.clientY + 8)
+                  }}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  {mark.ids.length > 1 && (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-0.5 text-[9px] font-bold leading-none text-white">
+                      {mark.ids.length}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
           <div
             ref={textRef}
             onMouseUp={handleMouseUp}
@@ -746,24 +833,34 @@ export function TranscriptPanel(): JSX.Element {
                             const hasNote = seg.noteIds.length > 0
                             const isFlash =
                               flashNoteId != null && seg.noteIds.includes(flashNoteId)
+                            const isNoteHover = seg.noteIds.some((id) => hoverNoteIds.includes(id))
                             return (
                               <span
                                 key={`${segStart}-${seg.isPending}`}
                                 data-pos={segStart}
                                 className={seg.isPending ? 'pending-selection' : undefined}
-                                title={hasNote ? 'Trecho com nota' : undefined}
+                                title={hasNote ? (seg.noteIds.length > 1 ? 'Clique para escolher uma nota' : 'Clique para abrir a nota') : undefined}
                                 style={{
                                   ...(hasNote
                                     ? {
-                                        textDecoration: 'underline dotted',
+                                        textDecoration: isNoteHover ? 'underline solid' : 'underline dotted',
                                         textUnderlineOffset: 3,
+                                        cursor: 'pointer',
                                         backgroundColor: isFlash
                                           ? 'rgba(250, 204, 21, 0.35)'
-                                          : undefined
+                                          : isNoteHover
+                                            ? 'rgba(250, 204, 21, 0.18)'
+                                            : undefined
                                       }
                                     : {}),
                                   ...estiloBusca
                                 }}
+                                onMouseEnter={hasNote ? () => setHoverNoteIds(seg.noteIds) : undefined}
+                                onMouseLeave={hasNote ? () => setHoverNoteIds([]) : undefined}
+                                onClick={hasNote ? (e) => {
+                                  e.stopPropagation()
+                                  activateNoteExcerpt([], seg.noteIds, e.clientX, e.clientY + 8)
+                                } : undefined}
                               >
                                 {segText}
                               </span>
@@ -778,6 +875,7 @@ export function TranscriptPanel(): JSX.Element {
                           const isHover = seg.codingIds.includes(hoverCoding ?? -1)
                           const isSelected = seg.codingIds.includes(selectedCodingId ?? -1)
                           const hasNote = seg.noteIds.length > 0
+                          const isNoteHover = seg.noteIds.some((id) => hoverNoteIds.includes(id))
                           const isFlash =
                             (flashNoteId != null && seg.noteIds.includes(flashNoteId)) ||
                             (flashCodingId != null && seg.codingIds.includes(flashCodingId))
@@ -829,11 +927,17 @@ export function TranscriptPanel(): JSX.Element {
                                 }`,
                                 borderRadius: 2,
                                 cursor: 'pointer',
-                                textDecoration: hasNote ? 'underline dotted' : undefined,
+                                textDecoration: hasNote ? (isNoteHover ? 'underline solid' : 'underline dotted') : undefined,
                                 textUnderlineOffset: hasNote ? 3 : undefined,
                               }}
+                              onMouseEnter={hasNote ? () => setHoverNoteIds(seg.noteIds) : undefined}
+                              onMouseLeave={hasNote ? () => setHoverNoteIds([]) : undefined}
                               onClick={(e) => {
                                 e.stopPropagation()
+                                if (hasNote) {
+                                  activateNoteExcerpt(seg.codingIds, seg.noteIds, e.clientX, e.clientY + 8)
+                                  return
+                                }
                                 setSelectedCodingId(
                                   seg.codingIds[seg.codingIds.length - 1]
                                 )
@@ -885,6 +989,23 @@ export function TranscriptPanel(): JSX.Element {
       )}
 
       <SelectionActions pending={pending} text={text} onClose={() => setPending(null)} />
+      {excerptMenu && (
+        <ExcerptPopover
+          x={excerptMenu.x}
+          y={excerptMenu.y}
+          notes={documentNotes
+            .filter((n) => excerptMenu.noteIds.includes(n.id))
+            .map((n) => ({ id: n.id, title: n.title?.trim() || 'Sem título' }))}
+          codes={excerptMenu.codingIds.flatMap((id) => {
+            const coding = codings.find((c) => c.id === id)
+            const code = coding ? codeMap.get(coding.codeId) : undefined
+            return code ? [{ id, name: code.name, color: code.color }] : []
+          })}
+          onClose={closeExcerptMenu}
+          onOpenNote={(id) => { setSelectedCodingId(null); openNoteEditor(id); closeExcerptMenu() }}
+          onSelectCode={(id) => { setSelectedCodingId(id); closeExcerptMenu() }}
+        />
+      )}
     </div>
   )
 }
