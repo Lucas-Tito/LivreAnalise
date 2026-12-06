@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { createHash } from 'crypto'
 import { v4 as uuid } from 'uuid'
 import type {
@@ -16,11 +16,13 @@ import type {
   DocumentRecord,
   DocumentWithText,
   Note,
+  PageArea,
   UpdateCodeInput,
   UpdateCollectionInput,
   UpdateNoteInput
 } from '@shared/types'
 import { adjustCodings, relocalizarTrecho, type CodingUpdate } from '@shared/editAdjust'
+import { normalizeRect } from '@shared/pdfArea'
 import {
   computeMoveOrder,
   isNoopMove,
@@ -225,7 +227,13 @@ function applyDocumentText(
   const oldText = current.plainText
   const beforeCodings = (db.select().from(codings).where(eq(codings.documentId, id)).all() as Array<typeof codings.$inferSelect>)
   const beforeNotes = (db.select().from(notes).where(eq(notes.documentId, id)).all() as Array<typeof notes.$inferSelect>)
-  const codingsList = listCodingsByDocument(id)
+  // A citação por área não mede texto: o retângulo fica onde está, e só a
+  // âncora de ordenação precisa caber no texto novo.
+  const todasAsCitacoes = listCodingsByDocument(id)
+  const codingsList = todasAsCitacoes.filter((c) => c.area == null)
+  const ancorasDeArea = todasAsCitacoes
+    .filter((c) => c.area != null && c.startPos > newText.length)
+    .map((c) => ({ id: c.id, startPos: newText.length, endPos: newText.length }))
   const { updates, removeIds } = adjustCodings(codingsList, current.plainText, newText)
 
   // As notas de trecho passam pelo mesmo pipeline de ajuste das citações.
@@ -235,9 +243,13 @@ function applyDocumentText(
     (n): n is Note & { startPos: number; endPos: number } =>
       n.scope === 'excerpt' &&
       n.anchorStatus === 'attached' &&
+      n.area == null &&
       n.startPos != null &&
       n.endPos != null
   )
+  const notasDeAreaForaDoTexto = listNotesByDocument(id)
+    .filter((n) => n.area != null && n.startPos != null && n.startPos > newText.length)
+    .map((n) => ({ id: n.id, startPos: newText.length, endPos: newText.length }))
   const noteAdjust = adjustCodings(anchoredNotes, current.plainText, newText)
 
   // Antes de desistir de uma ancora, procura o trecho original no texto novo.
@@ -299,13 +311,13 @@ function applyDocumentText(
     for (const rid of citacoesPerdidas) {
       tx.delete(codings).where(eq(codings.id, rid)).run()
     }
-    for (const u of [...updates, ...citacoesRelocalizadas]) {
+    for (const u of [...updates, ...citacoesRelocalizadas, ...ancorasDeArea]) {
       tx.update(codings)
         .set({ startPos: u.startPos, endPos: u.endPos })
         .where(eq(codings.id, u.id))
         .run()
     }
-    for (const u of [...noteAdjust.updates, ...notasRelocalizadas]) {
+    for (const u of [...noteAdjust.updates, ...notasRelocalizadas, ...notasDeAreaForaDoTexto]) {
       tx.update(notes)
         .set({ startPos: u.startPos, endPos: u.endPos })
         .where(eq(notes.id, u.id))
@@ -956,10 +968,14 @@ export function listCodingsByCode(codeId: number): CodingWithCode[] {
       codeId: codings.codeId,
       startPos: codings.startPos,
       endPos: codings.endPos,
+      area: codings.area,
       createdAt: codings.createdAt,
       codeName: codes.name,
       codeColor: codes.color,
-      text: sql<string>`substr(${documents.plainText}, ${codings.startPos} + 1, ${codings.endPos} - ${codings.startPos})`
+      // a citação por área não tem texto: a lista mostra "Área · página N"
+      text: sql<string>`CASE WHEN ${codings.area} IS NULL
+        THEN substr(${documents.plainText}, ${codings.startPos} + 1, ${codings.endPos} - ${codings.startPos})
+        ELSE '' END`
     })
     .from(codings)
     .innerJoin(codes, eq(codings.codeId, codes.id))
@@ -976,13 +992,15 @@ function getCoding(id: number): Coding {
 }
 
 export function createCoding(input: CreateCodingInput): Coding {
+  if (input.area) return createAreaCoding(input, input.area)
   const db = getDb()
   const beforeRows = (db.select().from(codings).where(
     and(eq(codings.documentId, input.documentId), eq(codings.codeId, input.codeId))
   ).all() as Array<typeof codings.$inferSelect>)
 
   const result = db.transaction(() => {
-    const existing = db
+    // a citação de texto só se funde com outra de texto, nunca com uma área
+    const existing = (db
       .select()
       .from(codings)
       .where(
@@ -991,7 +1009,7 @@ export function createCoding(input: CreateCodingInput): Coding {
           eq(codings.codeId, input.codeId)
         )
       )
-      .all() as Coding[]
+      .all() as Coding[]).filter((c) => c.area == null)
 
     const { ids: mergeIds, start, end } = findConnectedCodings(
       existing,
@@ -1042,7 +1060,8 @@ export function createCoding(input: CreateCodingInput): Coding {
             eq(codings.documentId, input.documentId),
             eq(codings.codeId, input.codeId),
             eq(codings.startPos, input.startPos),
-            eq(codings.endPos, input.endPos)
+            eq(codings.endPos, input.endPos),
+            isNull(codings.area)
           )
         )
         .get()
@@ -1083,28 +1102,105 @@ export function createCoding(input: CreateCodingInput): Coding {
 export function updateCoding(input: UpdateCodingInput): Coding {
   const db = getDb()
   const before = getCoding(input.id)
-  if (before && before.startPos === input.startPos && before.endPos === input.endPos) {
+  if (!before) throw new Error('Essa citação não existe mais.')
+  // a área só troca por área: uma citação de texto não vira retângulo aqui
+  const area = before.area != null && input.area ? validarArea(before.documentId, input.area) : before.area
+  if (
+    before.startPos === input.startPos &&
+    before.endPos === input.endPos &&
+    JSON.stringify(before.area) === JSON.stringify(area)
+  ) {
     return before
   }
   db.update(codings)
-    .set({ startPos: input.startPos, endPos: input.endPos })
+    .set({ startPos: input.startPos, endPos: input.endPos, area })
     .where(eq(codings.id, input.id))
     .run()
   touchProject()
   const after = getCoding(input.id)
   const b = { ...before }
   pushHistory({
-    label: `ajustar citação`,
+    label: area ? `ajustar área` : `ajustar citação`,
     undo: () => {
-      getDb().update(codings).set({ startPos: b.startPos, endPos: b.endPos }).where(eq(codings.id, b.id)).run()
+      getDb().update(codings).set({ startPos: b.startPos, endPos: b.endPos, area: b.area }).where(eq(codings.id, b.id)).run()
       touchProject()
     },
     redo: () => {
-      getDb().update(codings).set({ startPos: input.startPos, endPos: input.endPos }).where(eq(codings.id, input.id)).run()
+      getDb().update(codings).set({ startPos: input.startPos, endPos: input.endPos, area }).where(eq(codings.id, input.id)).run()
       touchProject()
     }
   })
   return after
+}
+
+/**
+ * A área chega do leitor: a página precisa existir no documento (um PDF) e o
+ * retângulo, ter cantos finitos. Os cantos saem em ordem.
+ */
+function validarArea(documentId: number, area: PageArea): PageArea {
+  const doc = getDocument(documentId)
+  if (!doc || doc.originalFormat !== 'pdf') {
+    throw new Error('Só dá para marcar área num PDF.')
+  }
+  const nums = [area.page, area.x1, area.y1, area.x2, area.y2]
+  if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n)) || !Number.isInteger(area.page) || area.page < 0) {
+    throw new Error('A área marcada é inválida.')
+  }
+  const r = normalizeRect(area)
+  if (r.x2 - r.x1 <= 0 || r.y2 - r.y1 <= 0) throw new Error('A área marcada é inválida.')
+  return { page: area.page, ...r }
+}
+
+function ancoraValida(documentId: number, pos: number): number {
+  const len = getDocument(documentId)?.plainText.length ?? 0
+  return Number.isInteger(pos) ? Math.max(0, Math.min(pos, len)) : 0
+}
+
+/**
+ * Citação por área: não se funde com nada (dois retângulos que se tocam
+ * continuam duas figuras) e só se recusa repetir o mesmo retângulo com o
+ * mesmo código.
+ */
+function createAreaCoding(input: CreateCodingInput, rawArea: PageArea): Coding {
+  const db = getDb()
+  const area = validarArea(input.documentId, rawArea)
+  const anchor = ancoraValida(input.documentId, input.startPos)
+  const igual = (db
+    .select()
+    .from(codings)
+    .where(and(eq(codings.documentId, input.documentId), eq(codings.codeId, input.codeId)))
+    .all() as Coding[]).find((c) => c.area != null && mesmoRetangulo(c.area, area))
+  if (igual) return igual
+  const res = db
+    .insert(codings)
+    .values({
+      guid: uuid(),
+      documentId: input.documentId,
+      codeId: input.codeId,
+      startPos: anchor,
+      endPos: anchor,
+      area
+    })
+    .run()
+  touchProject()
+  const created = getCoding(Number(res.lastInsertRowid))
+  const snap = { ...(db.select().from(codings).where(eq(codings.id, created.id)).get() as typeof codings.$inferSelect) }
+  pushHistory({
+    label: `aplicar código`,
+    undo: () => {
+      getDb().delete(codings).where(eq(codings.id, snap.id)).run()
+      touchProject()
+    },
+    redo: () => {
+      reinsertCodings([snap])
+      touchProject()
+    }
+  })
+  return created
+}
+
+function mesmoRetangulo(a: PageArea, b: PageArea): boolean {
+  return a.page === b.page && a.x1 === b.x1 && a.y1 === b.y1 && a.x2 === b.x2 && a.y2 === b.y2
 }
 
 export function deleteCoding(id: number): void {
@@ -1141,6 +1237,7 @@ function rowToNote(row: typeof notes.$inferSelect): Note {
     endPos: row.endPos,
     anchorStatus: (row.anchorStatus ?? 'attached') as Note['anchorStatus'],
     anchorText: row.anchorText,
+    area: row.area ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   }
@@ -1196,7 +1293,11 @@ export function createNote(input: CreateNoteInput): Note {
     documentId = doc.id
   }
 
-  if (scope === 'excerpt') {
+  let area: PageArea | null = null
+  if (scope === 'excerpt' && input.area) {
+    area = validarArea(documentId!, input.area)
+    startPos = endPos = ancoraValida(documentId!, input.startPos ?? 0)
+  } else if (scope === 'excerpt') {
     if (input.startPos == null || input.endPos == null) {
       throw new Error('A nota de trecho precisa de um intervalo no texto.')
     }
@@ -1224,6 +1325,7 @@ export function createNote(input: CreateNoteInput): Note {
       documentId,
       startPos,
       endPos,
+      area,
       anchorStatus: 'attached',
       anchorText: null
     })
@@ -1263,6 +1365,7 @@ export function updateNote(input: UpdateNoteInput): Note {
     endPos?: number
     anchorStatus?: NoteAnchorStatus
     anchorText?: string | null
+    area?: PageArea | null
     scope?: NoteScope
     updatedAt: string
   } = {
@@ -1277,6 +1380,13 @@ export function updateNote(input: UpdateNoteInput): Note {
   if (input.startPos !== undefined && input.endPos !== undefined) {
     patch.startPos = input.startPos
     patch.endPos = input.endPos
+    // religar numa área do PDF, ou num trecho de texto (que desfaz a área)
+    if (input.area && beforeRow.documentId != null) {
+      patch.area = validarArea(beforeRow.documentId, input.area)
+      patch.startPos = patch.endPos = ancoraValida(beforeRow.documentId, input.startPos)
+    } else {
+      patch.area = null
+    }
     patch.anchorStatus = 'attached'
     patch.anchorText = null
     // nota que voltou de um .qdpx chega como nota de documento: religar
@@ -1301,6 +1411,7 @@ export function updateNote(input: UpdateNoteInput): Note {
           title: b.title, body: b.body, updatedAt: b.updatedAt,
           startPos: b.startPos, endPos: b.endPos,
           anchorStatus: b.anchorStatus, anchorText: b.anchorText,
+          area: b.area,
           // o scope tambem muda ao religar: sem ele o desfazer devolvia as
           // posicoes nulas mas deixava a nota como 'excerpt' ancorada e sem
           // trecho guardado -- invisivel na lista e sem a oferta de religar
@@ -1313,6 +1424,7 @@ export function updateNote(input: UpdateNoteInput): Note {
           title: a.title, body: a.body, updatedAt: a.updatedAt,
           startPos: a.startPos, endPos: a.endPos,
           anchorStatus: a.anchorStatus, anchorText: a.anchorText,
+          area: a.area,
           scope: a.scope
         }).where(eq(notes.id, a.id)).run()
         touchProject()

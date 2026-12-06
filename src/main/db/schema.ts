@@ -7,6 +7,7 @@ import {
   text,
   uniqueIndex
 } from 'drizzle-orm/sqlite-core'
+import type { PageArea } from '@shared/types'
 
 export const projectMeta = sqliteTable('project_meta', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -92,17 +93,15 @@ export const codings = sqliteTable(
       .references(() => codes.id, { onDelete: 'cascade' }),
     startPos: integer('start_pos').notNull(),
     endPos: integer('end_pos').notNull(),
+    area: text('area', { mode: 'json' }).$type<PageArea>(),
     createdAt: text('created_at')
       .notNull()
       .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`)
   },
   (table) => ({
-    uniqueSpan: uniqueIndex('codings_unique_span').on(
-      table.documentId,
-      table.codeId,
-      table.startPos,
-      table.endPos
-    )
+    uniqueSpan: uniqueIndex('codings_unique_text_span')
+      .on(table.documentId, table.codeId, table.startPos, table.endPos)
+      .where(sql`area IS NULL`)
   })
 )
 
@@ -119,6 +118,7 @@ export const notes = sqliteTable('notes', {
   endPos: integer('end_pos'),
   anchorStatus: text('anchor_status').notNull().default('attached'),
   anchorText: text('anchor_text'),
+  area: text('area', { mode: 'json' }).$type<PageArea>(),
   createdAt: text('created_at')
     .notNull()
     .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),

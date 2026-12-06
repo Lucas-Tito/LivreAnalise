@@ -1,6 +1,15 @@
-import { extractPdf, PdfPasswordError } from '../services/pdfExtract'
-import type { ParsedQdpx, QdpxDocument, QdpxPdfArea, QdpxPdfSource, QdpxSelection } from './model'
-import { criarLocalizador, naoEspacosAntes } from './pdfSelections'
+import { layoutPdfText } from '@shared/pdfText'
+import { areaAnchor, normalizeRect } from '@shared/pdfArea'
+import { extractPdfGeometry, PdfPasswordError } from '../services/pdfExtract'
+import type {
+  ParsedQdpx,
+  QdpxAreaQuote,
+  QdpxDocument,
+  QdpxPdfArea,
+  QdpxPdfSource,
+  QdpxSelection
+} from './model'
+import { criarLocalizador, naoEspacosAntes, type PdfGeometryPage } from './pdfSelections'
 
 const semExtensao = (nome: string): string => nome.replace(/\.pdf$/i, '')
 
@@ -57,8 +66,12 @@ export async function preparePdfSources(parsed: ParsedQdpx): Promise<void> {
       continue
     }
     let texto: string
+    let paginas: PdfGeometryPage[]
+    let itemStarts: number[][]
+    let pageStarts: number[]
     try {
-      texto = (await extractPdf(src.data)).text
+      paginas = await extractPdfGeometry(src.data)
+      ;({ text: texto, itemStarts, pageStarts } = layoutPdfText(paginas.map((p) => p.items)))
     } catch (err) {
       parsed.project.documents.push(comoTexto(src))
       parsed.skipped.push(
@@ -92,8 +105,26 @@ export async function preparePdfSources(parsed: ParsedQdpx): Promise<void> {
         notasResgatadas.push(...sel.noteGuids)
       }
     }
-    const soltas = areasSoltas(src)
-    notasResgatadas.push(...soltas.flatMap((a) => a.noteGuids))
+    // Citação por área: o retângulo vem como está, ancorado no nosso texto do
+    // mesmo jeito que uma área marcada no leitor.
+    const areas: QdpxAreaQuote[] = []
+    const foraDoPdf: QdpxPdfArea[] = []
+    for (const a of areasSoltas(src)) {
+      const pagina = paginas[a.page]
+      const nums = [a.firstX, a.firstY, a.secondX, a.secondY]
+      const rect = normalizeRect({ x1: a.firstX, y1: a.firstY, x2: a.secondX, y2: a.secondY })
+      if (!pagina || !Number.isInteger(a.page) || !nums.every(Number.isFinite) || rect.x2 <= rect.x1 || rect.y2 <= rect.y1) {
+        foraDoPdf.push(a)
+        notasResgatadas.push(...a.noteGuids)
+        continue
+      }
+      areas.push({
+        area: { page: a.page, ...rect },
+        anchor: areaAnchor(pagina.items, itemStarts[a.page], pagina.view, rect) ?? pageStarts[a.page],
+        codeGuids: a.codeGuids,
+        noteGuids: a.noteGuids
+      })
+    }
 
     parsed.project.documents.push({
       guid: src.guid,
@@ -102,18 +133,18 @@ export async function preparePdfSources(parsed: ParsedQdpx): Promise<void> {
       selections,
       noteGuids: [...src.noteGuids, ...notasResgatadas],
       format: 'pdf',
-      file: src.data
+      file: src.data,
+      areas
     })
     if (perdidas > 0) {
       parsed.skipped.push(
         `PDF ${nome}: ${perdidas === 1 ? '1 citação de texto não foi encontrada' : `${perdidas} citações de texto não foram encontradas`} no texto do PDF`
       )
     }
-    if (soltas.length > 0) {
-      const paginas = [...new Set(soltas.map((a) => a.page + 1))].sort((a, b) => a - b)
+    if (foraDoPdf.length > 0) {
       parsed.skipped.push(
-        `PDF ${nome}: ${soltas.length === 1 ? '1 citação por área' : `${soltas.length} citações por área`} ` +
-          `(página${paginas.length > 1 ? 's' : ''} ${paginas.join(', ')}) — o LivreAnalise ainda não marca áreas`
+        `PDF ${nome}: ${foraDoPdf.length === 1 ? '1 citação por área aponta' : `${foraDoPdf.length} citações por área apontam`} ` +
+          `para fora das páginas do arquivo e não entrou`
       )
     }
   }

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { casaBusca } from '@shared/busca'
 import { SearchButton, SearchField } from './SearchField'
 import type { CodeWithCount, CodingWithCode } from '@shared/types'
+import { areaLabel } from '@shared/pdfArea'
 
 interface Props {
   code: CodeWithCount | null
@@ -245,9 +246,10 @@ export function CodeQuotationsDialog({ code, onOpenChange }: Props): JSX.Element
                 )}
               >
                 <div className="mb-1 text-xs font-medium text-muted-foreground">
-                  {docName(q.documentId)} · {q.startPos}-{q.endPos}
+                  {docName(q.documentId)} ·{' '}
+                  {q.area ? areaLabel(q.area) : `${q.startPos}-${q.endPos}`}
                 </div>
-                <div className="line-clamp-3">{q.text}</div>
+                {q.text && <div className="line-clamp-3">{q.text}</div>}
               </button>
             ))
           )}

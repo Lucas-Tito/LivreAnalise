@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
 import { aposSalvar, mesmoConteudo } from '@/lib/noteAutosave'
 import type { Note } from '@shared/types'
+import { areaLabel } from '@shared/pdfArea'
 
 const AUTOSAVE_DELAY = 800
 
@@ -213,9 +214,11 @@ function NoteEditor({ note, onBack }: { note: Note; onBack: () => void }): JSX.E
   // conserva o trecho -- e sem isto ele ficava guardado e invisivel.
   const trechoGuardado = note.anchorText
   const liveQuote =
-    isExcerpt && !isDetached && note.documentId === currentDocument?.id
-      ? (currentDocument?.plainText.slice(note.startPos ?? 0, note.endPos ?? 0) ?? '')
-      : null
+    isExcerpt && !isDetached && note.area
+      ? null
+      : isExcerpt && !isDetached && note.documentId === currentDocument?.id
+        ? (currentDocument?.plainText.slice(note.startPos ?? 0, note.endPos ?? 0) ?? '')
+        : null
 
   return (
     <div className="flex h-full flex-col" onKeyDown={handleKeyDown}>
@@ -249,6 +252,8 @@ function NoteEditor({ note, onBack }: { note: Note; onBack: () => void }): JSX.E
               <span className="flex items-center gap-1">
                 <Unlink className="h-3 w-3" /> Trecho original (desvinculado)
               </span>
+            ) : note.area ? (
+              <span>{areaLabel(note.area).replace(/^Área/, 'Área anotada')}</span>
             ) : (
               <span>Trecho anotado</span>
             )}
@@ -266,7 +271,7 @@ function NoteEditor({ note, onBack }: { note: Note; onBack: () => void }): JSX.E
             className="mb-2"
             onClick={() => navigateToNote(note.id)}
           >
-            <MapPin className="h-3 w-3" /> Ir para o trecho
+            <MapPin className="h-3 w-3" /> {note.area ? 'Ir para a área' : 'Ir para o trecho'}
           </Button>
         )}
         <input
@@ -321,6 +326,7 @@ export function NotesPanel(): JSX.Element {
   const quoteOf = (n: Note): string | null => {
     if (n.scope !== 'excerpt') return null
     if (n.anchorStatus === 'detached') return n.anchorText
+    if (n.area) return areaLabel(n.area)
     if (n.documentId === currentDocument?.id && n.startPos != null && n.endPos != null) {
       return currentDocument.plainText.slice(n.startPos, n.endPos)
     }

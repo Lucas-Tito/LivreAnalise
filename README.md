@@ -67,8 +67,15 @@ e busca (`Ctrl+F`).
 - **A citação é uma posição no texto do PDF**, o mesmo que o REFI-QDA define. Por isso
   contagem, busca, notas de trecho e exportação para IA funcionam igual aos outros
   documentos. O texto do PDF não pode ser editado.
-- **PDF digitalizado (só imagem)** é importado e pode ser lido, mas ainda não dá para
-  codificar: não há texto para selecionar.
+- **Citação por área.** O botão **Área** troca a seleção de texto por um retângulo:
+  arraste sobre uma figura, uma tabela ou uma página digitalizada e aplique o código ou
+  crie uma nota, como num trecho. A área selecionada pode ser movida e redimensionada
+  pelas alças. `Esc` ou o mesmo botão voltam à seleção de texto. Na lista de citações, nas
+  notas e na exportação para IA a área aparece como "área, página N": o texto que o
+  retângulo cobre não é usado, porque numa figura ou página digitalizada ele costuma ser
+  lixo.
+- **PDF digitalizado (só imagem)** é importado e pode ser lido; como não há texto para
+  selecionar, a codificação é por área.
 - **PDF com senha** não é importado. Remova a senha antes, por exemplo imprimindo para
   PDF.
 - **No `.qdpx`** o PDF vai inteiro, com as citações e as notas (veja abaixo).
@@ -119,6 +126,7 @@ O mapeamento é direto nos dois sentidos:
 | citação | `PlainTextSelection` + `Coding` |
 | documento PDF | `PDFSource` com o arquivo e a `Representation` em texto |
 | citação num PDF | `PlainTextSelection` na `Representation` + um `PDFSelection` por página |
+| citação por área num PDF | `PDFSelection` só, sem seleção de texto |
 
 A hierarquia de códigos para em dois níveis, igual ao ATLAS.ti, que também só oferece
 código dentro de código.
@@ -130,8 +138,8 @@ retângulo em mais de uma.
 
 Ao importar, as citações de texto são localizadas pelo conteúdo. Cada programa extrai o
 texto do PDF com quebras de linha e espaços diferentes, então as posições do outro
-programa não servem direto. Citação por área (um retângulo sem texto, como uma figura)
-ainda não é importada e aparece no relatório.
+programa não servem direto. Citação por área (um `PDFSelection` sem seleção de texto,
+como uma figura) entra como área, no mesmo lugar da página, com os códigos e as notas.
 
 ### Transcrição
 

@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS notes (
   end_pos INTEGER,
   anchor_status TEXT NOT NULL DEFAULT 'attached',
   anchor_text TEXT,
+  area TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -28,6 +29,16 @@ CREATE TABLE IF NOT EXISTS document_files (
   data BLOB NOT NULL,
   sha256 TEXT NOT NULL
 );
+`
+
+// Uma citação de texto não se repete: mesmo documento, código e intervalo. A
+// citação por área (coluna \`area\`) não tem intervalo de texto próprio, só uma
+// âncora, e duas áreas diferentes podem ter a mesma; por isso o índice vale só
+// para as de texto. Ele fica fora do SCHEMA_DDL porque cita a coluna nova: num
+// projeto antigo o DDL roda antes da migração que a cria.
+export const CODINGS_UNIQUE_TEXT_SPAN_DDL = `
+CREATE UNIQUE INDEX IF NOT EXISTS codings_unique_text_span
+  ON codings(document_id, code_id, start_pos, end_pos) WHERE area IS NULL;
 `
 
 export const SCHEMA_DDL = `
@@ -86,11 +97,9 @@ CREATE TABLE IF NOT EXISTS codings (
   code_id INTEGER NOT NULL REFERENCES codes(id) ON DELETE CASCADE,
   start_pos INTEGER NOT NULL,
   end_pos INTEGER NOT NULL,
+  area TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS codings_unique_span
-  ON codings(document_id, code_id, start_pos, end_pos);
 
 CREATE INDEX IF NOT EXISTS codings_by_document ON codings(document_id);
 CREATE INDEX IF NOT EXISTS codings_by_code ON codings(code_id);

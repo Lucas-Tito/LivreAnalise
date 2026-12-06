@@ -1,3 +1,5 @@
+import type { PageArea } from '@shared/types'
+
 export interface QdpxCode {
   guid: string
   name: string
@@ -25,6 +27,16 @@ export interface QdpxDocument {
   /** Documento que é um PDF: o arquivo vai junto, e o texto é o extraído. */
   format?: 'txt' | 'pdf'
   file?: Uint8Array
+  /** Citações por área de um PDF, já com o texto que cada retângulo cobre. */
+  areas?: QdpxAreaQuote[]
+}
+
+export interface QdpxAreaQuote {
+  area: PageArea
+  /** Âncora de ordenação no texto: o primeiro caractere coberto, ou a página. */
+  anchor: number
+  codeGuids: string[]
+  noteGuids: string[]
 }
 
 /**
