@@ -97,8 +97,9 @@ describe.skipIf(!nativeOk)('DB + QDPX round-trip (integration)', () => {
     const code = repos.createCode({ name: 'Categoria com citações', color: '#111111' })
     const doc = repos.createDocument({ name: 'Doc', plainText: 'texto', originalFormat: 'txt' })
     repos.createCoding({ documentId: doc.id, codeId: code.id, startPos: 0, endPos: 3 })
-    const child = repos.createCode({ name: 'Filho', color: '#222222', parentId: code.id })
-    repos.deleteCode(child.id)
+    // Pelo app, a categoria que perde o último filho volta a ser código; este
+    // estado só chega de um projeto antigo, então é montado direto no banco.
+    db.getRaw().prepare('UPDATE codes SET is_category = 1 WHERE id = ?').run(code.id)
     const { project, warnings } = exportMod.buildProjectFromDb('Projeto')
     expect(project.codes.find((c) => c.guid === code.guid)?.isCodable).toBe(true)
     expect(warnings.join(' ')).toContain('Categoria com citações')

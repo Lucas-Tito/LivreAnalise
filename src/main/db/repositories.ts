@@ -435,6 +435,30 @@ function getCode(id: number): Code {
   return db.select().from(codes).where(eq(codes.id, id)).get() as Code
 }
 
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0]
+
+/**
+ * Categoria que perdeu o último filho volta a ser código. Só passa por aqui
+ * quem perdeu filho: categoria criada vazia continua categoria. Devolve as que
+ * voltaram, para o desfazer marcá-las de novo antes de devolver os filhos.
+ */
+function revertEmptiedCategories(tx: Tx, parentIds: Array<number | null | undefined>): number[] {
+  const reverted: number[] = []
+  for (const id of new Set(parentIds)) {
+    if (id == null) continue
+    const parent = tx.select({ isCategory: codes.isCategory }).from(codes).where(eq(codes.id, id)).get()
+    if (!parent?.isCategory) continue
+    if (tx.select({ id: codes.id }).from(codes).where(eq(codes.parentId, id)).get()) continue
+    tx.update(codes).set({ isCategory: false }).where(eq(codes.id, id)).run()
+    reverted.push(id)
+  }
+  return reverted
+}
+
+function markCategories(tx: Tx, ids: number[]): void {
+  for (const id of ids) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, id)).run()
+}
+
 export function createCode(input: CreateCodeInput): Code {
   const db = getDb()
   let parentWasCategory = false
@@ -519,9 +543,12 @@ export function updateCode(input: UpdateCodeInput): void {
     ([k, v]) => (before as unknown as Record<string, unknown>)[k] === v
   )
   if (unchanged) return
+  const leftParent = input.parentId !== undefined && input.parentId !== before.parentId ? before.parentId : null
+  let emptied: number[] = []
   db.transaction((tx) => {
     if (input.parentId != null) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
     tx.update(codes).set(patch).where(eq(codes.id, input.id)).run()
+    emptied = revertEmptiedCategories(tx, [leftParent])
   })
   touchProject()
   const after = getCode(input.id)
@@ -535,6 +562,7 @@ export function updateCode(input: UpdateCodeInput): void {
         : `mover "${after.name}"`
       : `editar código "${after.name}"`,
     undo: () => {
+      getDb().transaction((tx) => markCategories(tx, emptied))
       getDb().update(codes).set({
         name: beforeSnap.name,
         color: beforeSnap.color,
@@ -556,6 +584,7 @@ export function updateCode(input: UpdateCodeInput): void {
         parentId: afterSnap.parentId,
         sortOrder: afterSnap.sortOrder
       }).where(eq(codes.id, afterSnap.id)).run()
+      getDb().transaction((tx) => revertEmptiedCategories(tx, [leftParent]))
       touchProject()
     }
   })
@@ -599,6 +628,8 @@ export function moveCodes(input: MoveCodesInput): void {
       before.set(c.id, { parentId: c.parentId, sortOrder: c.sortOrder })
     }
   }
+  const leftParents = all.filter((c) => unique.includes(c.id) && c.parentId !== input.parentId).map((c) => c.parentId)
+  let emptied: number[] = []
   db.transaction((tx) => {
     if (input.parentId != null) tx.update(codes).set({ isCategory: true }).where(eq(codes.id, input.parentId)).run()
     ordered.forEach((code, position) => {
@@ -614,6 +645,7 @@ export function moveCodes(input: MoveCodesInput): void {
           .run()
       }
     })
+    emptied = revertEmptiedCategories(tx, leftParents)
   })
   touchProject()
   const snapshot = [...before.entries()]
@@ -624,6 +656,7 @@ export function moveCodes(input: MoveCodesInput): void {
     undo: () => {
       const db2 = getDb()
       db2.transaction((tx) => {
+        markCategories(tx, emptied)
         for (const [id, prev] of snapshot) {
           tx.update(codes)
             .set({ parentId: prev.parentId, sortOrder: prev.sortOrder })
@@ -653,6 +686,7 @@ export function moveCodes(input: MoveCodesInput): void {
               .run()
           }
         })
+        revertEmptiedCategories(tx, leftParents)
       })
       touchProject()
     }
@@ -701,6 +735,7 @@ export function createGroupFromCodes(
       ? Math.min(...naRaiz.map((m) => m.sortOrder))
       : all.filter((c) => c.parentId === null).reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1
   let group!: Code
+  let emptied: number[] = []
   db.transaction((tx) => {
     const res = tx
       .insert(codes)
@@ -720,6 +755,7 @@ export function createGroupFromCodes(
         .where(eq(codes.id, member.id))
         .run()
     })
+    emptied = revertEmptiedCategories(tx, members.map((m) => m.parentId))
   })
   touchProject()
   const groupSnap = { ...group }
@@ -730,6 +766,7 @@ export function createGroupFromCodes(
     undo: () => {
       const db2 = getDb()
       db2.transaction((tx) => {
+        markCategories(tx, emptied)
         ids.forEach((id, index) => {
           tx.update(codes).set(previous[index]).where(eq(codes.id, id)).run()
         })
@@ -750,6 +787,7 @@ export function createGroupFromCodes(
             .where(eq(codes.id, id))
             .run()
         })
+        revertEmptiedCategories(tx, previous.map((p) => p.parentId))
       })
       touchProject()
     }
@@ -776,7 +814,12 @@ export function deleteCode(id: number): void {
   const codingRows = (db.select().from(codings).all() as Array<typeof codings.$inferSelect>).filter((r) => doomed.has(r.codeId))
   const memberRows = (db.select().from(collectionMembers).all() as Array<typeof collectionMembers.$inferSelect>).filter((r) => doomed.has(r.codeId))
   const deletedName = all.find((c) => c.id === id)?.name ?? ''
-  db.delete(codes).where(eq(codes.id, id)).run()
+  const parentId = all.find((c) => c.id === id)?.parentId ?? null
+  let emptied: number[] = []
+  db.transaction((tx) => {
+    tx.delete(codes).where(eq(codes.id, id)).run()
+    emptied = revertEmptiedCategories(tx, [parentId])
+  })
   touchProject()
   pushHistory({
     label: `excluir código "${deletedName}"`,
@@ -795,6 +838,7 @@ export function deleteCode(id: number): void {
           }
           return d
         }
+        markCategories(tx, emptied)
         const ordered = [...codeRows].sort((a, b) => depthOf(a.id) - depthOf(b.id))
         for (const r of ordered) tx.insert(codes).values(r).onConflictDoNothing().run()
         for (const r of codingRows) tx.insert(codings).values(r).onConflictDoNothing().run()
@@ -803,7 +847,10 @@ export function deleteCode(id: number): void {
       touchProject()
     },
     redo: () => {
-      getDb().delete(codes).where(eq(codes.id, id)).run()
+      getDb().transaction((tx) => {
+        tx.delete(codes).where(eq(codes.id, id)).run()
+        revertEmptiedCategories(tx, [parentId])
+      })
       touchProject()
     }
   })
