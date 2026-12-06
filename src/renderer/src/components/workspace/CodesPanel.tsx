@@ -110,6 +110,8 @@ type DropIntent =
       position: 'before' | 'after' | 'end'
     }
   | { kind: 'group'; codeIds: number[]; collectionId?: number }
+  // categoria no centro de outra categoria: as duas num grupo novo
+  | { kind: 'newCollection'; codeIds: number[] }
 
 // Como o destino se apresenta na lista: cada um com seu próprio visual.
 // `same` é o noop: mesma posição de inserção, mas em tom neutro.
@@ -185,6 +187,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
   // Códigos que o arrasto juntou; o nome do grupo só é decidido no diálogo, para
   // que cancelar não deixe nada pela metade.
   const [groupPrompt, setGroupPrompt] = useState<Extract<DropIntent, { kind: 'group' }> | null>(null)
+  const [collectionPrompt, setCollectionPrompt] = useState<number[] | null>(null)
   const anchorRef = useRef<number | null>(null)
   const expandTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const expandKeyRef = useRef<string | null>(null)
@@ -375,7 +378,7 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     if (intent.kind === 'noop') return 'same'
     if (intent.kind === 'root') return 'root'
     if (intent.kind === 'collection') return 'inside'
-    if (intent.kind === 'group') return 'group'
+    if (intent.kind === 'group' || intent.kind === 'newCollection') return 'group'
     if (hit !== null && hit !== 'root' && !('kind' in hit)) {
       if (hit.zone === 'before') return 'up'
       if (hit.zone === 'after') return 'down'
@@ -489,6 +492,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     // (vale para grupo, que não pode entrar nele mesmo de jeito nenhum).
     if (ids.length === 1 && ids[0] === hit.id) return { kind: 'noop' }
     if (hit.hasChildren) {
+      // Categoria não entra em categoria (seria 3º nível); categoria sobre
+      // categoria junta as duas num grupo novo.
+      const isTopCategory = (id: number): boolean =>
+        isGroup(id) && codesRef.current.find((c) => c.id === id)?.parentId == null
+      if (hit.parentId == null && !ids.includes(hit.id) && ids.every(isTopCategory)) {
+        return { kind: 'newCollection', codeIds: [...ids, hit.id] }
+      }
       if (!canDropIds(ids, hit.id)) return { kind: 'invalid' }
       const placement = {
         parentId: hit.id,
@@ -514,6 +524,8 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     if (intent.kind === 'noop') return 'Já está aqui'
     if (intent.kind === 'root') return 'Mover para o 1º nível'
     if (intent.kind === 'invalid') return 'Destino inválido'
+    if (intent.kind === 'newCollection')
+      return `Criar grupo com “${hit !== null && hit !== 'root' && !('kind' in hit) ? codeName(hit.id) : ''}”`
     if (intent.kind === 'collection' && hit !== null && hit !== 'root' && 'kind' in hit)
       return `Adicionar ao grupo “${hit.name}”`
     if (intent.kind === 'move') {
@@ -692,6 +704,11 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         setGroupPrompt(intent)
         return
       }
+      if (intent.kind === 'newCollection') {
+        cleanupDrag()
+        setCollectionPrompt(intent.codeIds)
+        return
+      }
       if (intent.kind === 'collection') {
         cleanupDrag()
         void liveRef.current.addToCollection(intent.collectionId, ids)
@@ -815,6 +832,19 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
       flashNotice(
         mensagemDeErro(err, 'Não foi possível criar a categoria.')
       )
+    }
+  }
+
+  // Grupo vindo do arrasto de categoria sobre categoria.
+  const submitCollectionPrompt = async (name: string): Promise<void> => {
+    if (!collectionPrompt) return
+    try {
+      const collection = await createCollection({ name })
+      await addCollectionMembers(collection.id, collectionPrompt)
+      setSelected(new Set())
+      anchorRef.current = null
+    } catch (err) {
+      flashNotice(mensagemDeErro(err, 'Não foi possível criar o grupo.'))
     }
   }
 
@@ -1372,6 +1402,15 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
         label="Nome da categoria"
         initialValue=""
         onSubmit={submitGroupPrompt}
+      />
+
+      <SimplePromptDialog
+        open={collectionPrompt !== null}
+        onOpenChange={(o) => !o && setCollectionPrompt(null)}
+        title={`Novo grupo com ${groupNames(collectionPrompt)}`}
+        label="Nome do grupo"
+        initialValue=""
+        onSubmit={submitCollectionPrompt}
       />
 
       <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
