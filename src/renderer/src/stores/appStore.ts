@@ -13,6 +13,7 @@ import type {
   DocumentRecord,
   DocumentWithText,
   Note,
+  PageArea,
   ProjectMeta,
   RecentProjectWithStats,
   RenameProjectResult,
@@ -82,8 +83,9 @@ interface AppState {
   removeCollectionMember: (collectionId: number, codeId: number) => Promise<void>
 
   refreshCodings: () => Promise<void>
-  addCoding: (codeId: number, startPos: number, endPos: number) => Promise<void>
-  updateCoding: (id: number, startPos: number, endPos: number) => Promise<void>
+  /** `area`: citação por área num PDF; aí `startPos` = `endPos` é só a âncora. */
+  addCoding: (codeId: number, startPos: number, endPos: number, area?: PageArea | null) => Promise<void>
+  updateCoding: (id: number, startPos: number, endPos: number, area?: PageArea) => Promise<void>
   removeCoding: (id: number) => Promise<void>
   setLastUsedCode: (id: number) => void
 
@@ -545,18 +547,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ codings: await window.api.codings.listByDocument(doc.id) })
   },
 
-  addCoding: async (codeId, startPos, endPos) => {
+  addCoding: async (codeId, startPos, endPos, area) => {
     const doc = get().currentDocument
     if (!doc) return
-    await window.api.codings.create({ documentId: doc.id, codeId, startPos, endPos })
+    await window.api.codings.create({ documentId: doc.id, codeId, startPos, endPos, area })
     set({ lastUsedCodeId: codeId })
     await get().refreshCodings()
     await get().refreshCodes()
     await get().refreshHistory()
   },
 
-  updateCoding: async (id, startPos, endPos) => {
-    await window.api.codings.update({ id, startPos, endPos })
+  updateCoding: async (id, startPos, endPos, area) => {
+    await window.api.codings.update({ id, startPos, endPos, area })
     await get().refreshCodings()
     await get().refreshHistory()
   },

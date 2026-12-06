@@ -153,6 +153,12 @@ body {
   top: 0;
 }
 
+/* Modo área: a página inteira vira lugar de desenhar, inclusive sobre o texto. */
+.pdf-area-mode .pdf-page,
+.pdf-area-mode .pdf-page .textLayer :is(span, br) {
+  cursor: crosshair;
+}
+
 .pdf-page .pending-selection {
   background: hsl(var(--primary) / 0.45);
 }

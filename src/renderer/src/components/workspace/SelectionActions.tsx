@@ -4,12 +4,15 @@ import { randomColor } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
 import { CodingPopover } from './CodingPopover'
 import { CodeDialog, type CodeDialogValue } from './CodeDialog'
+import type { PageArea } from '@shared/types'
 
 export interface PendingSelection {
   start: number
   end: number
   x: number
   y: number
+  /** Área desenhada num PDF; aí `start` = `end` é só a âncora. */
+  area?: PageArea
 }
 
 interface Props {
@@ -42,12 +45,13 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
   const [novoCodigo, setNovoCodigo] = useState<{
     start: number
     end: number
+    area?: PageArea
     initial: Partial<CodeDialogValue>
   } | null>(null)
 
   const applyCode = async (codeId: number): Promise<void> => {
     if (!pending) return
-    await addCoding(codeId, pending.start, pending.end)
+    await addCoding(codeId, pending.start, pending.end, pending.area)
     onClose(true)
     window.getSelection()?.removeAllRanges()
   }
@@ -57,6 +61,7 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
     setNovoCodigo({
       start: pending.start,
       end: pending.end,
+      area: pending.area,
       initial: { name, color: randomColor() }
     })
     onClose(false)
@@ -70,7 +75,7 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
         color: value.color,
         description: value.description || null
       })
-      await addCoding(code.id, novoCodigo.start, novoCodigo.end)
+      await addCoding(code.id, novoCodigo.start, novoCodigo.end, novoCodigo.area)
       window.getSelection()?.removeAllRanges()
       return true
     } catch (err) {
@@ -85,7 +90,8 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
       scope: 'excerpt',
       documentId: currentDocument.id,
       startPos: pending.start,
-      endPos: pending.end
+      endPos: pending.end,
+      area: pending.area
     })
     onClose(true)
     window.getSelection()?.removeAllRanges()
@@ -111,7 +117,12 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
 
   const reattachPendingNote = async (): Promise<void> => {
     if (!pending || !podeReligar || !notaParaReligar) return
-    await updateNote({ id: notaParaReligar.id, startPos: pending.start, endPos: pending.end })
+    await updateNote({
+      id: notaParaReligar.id,
+      startPos: pending.start,
+      endPos: pending.end,
+      area: pending.area ?? null
+    })
     onClose(true)
     window.getSelection()?.removeAllRanges()
   }
@@ -125,7 +136,7 @@ export function SelectionActions({ pending, text, onClose }: Props): JSX.Element
           onClose={() => onClose(false)}
           onApply={applyCode}
           onCreate={startCreateCode}
-          selectedText={text.slice(pending.start, pending.end)}
+          selectedText={pending.area ? '' : text.slice(pending.start, pending.end)}
           onAddNote={() => void addNoteForPending()}
           onReattachNote={podeReligar ? () => void reattachPendingNote() : undefined}
         />

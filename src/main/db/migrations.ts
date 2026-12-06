@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL } from './ddl'
+import { CODINGS_UNIQUE_TEXT_SPAN_DDL, DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL } from './ddl'
 
 /**
  * Versão do schema do banco, independente da versão do aplicativo
@@ -7,7 +7,7 @@ import { DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL } from './ddl'
  * versionamento, não têm carimbo (`user_version = 0`) e correspondem à
  * versão 1.
  */
-export const CURRENT_SCHEMA_VERSION = 3
+export const CURRENT_SCHEMA_VERSION = 4
 
 export interface Migration {
   version: number
@@ -39,8 +39,25 @@ export const MIGRATIONS: Migration[] = [
     up: (raw) => {
       raw.exec(DOCUMENT_FILES_DDL)
     }
+  },
+  {
+    version: 4,
+    description: 'citação e nota por área num PDF (coluna area) e índice único só para as de texto',
+    up: (raw) => {
+      addColumnIfMissing(raw, 'codings', 'area', 'TEXT')
+      addColumnIfMissing(raw, 'notes', 'area', 'TEXT')
+      raw.exec('DROP INDEX IF EXISTS codings_unique_span')
+      raw.exec(CODINGS_UNIQUE_TEXT_SPAN_DDL)
+    }
   }
 ]
+
+// O ALTER TABLE não tem IF NOT EXISTS: num projeto novo a coluna já vem do
+// SCHEMA_DDL, e a migração precisa continuar idempotente.
+function addColumnIfMissing(raw: Database.Database, table: string, column: string, type: string): void {
+  const cols = raw.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+  if (!cols.some((c) => c.name === column)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+}
 
 export function getSchemaVersion(raw: Database.Database): number {
   const row = raw.prepare('PRAGMA user_version').get() as { user_version: number }

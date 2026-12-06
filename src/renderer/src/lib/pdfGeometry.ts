@@ -1,4 +1,5 @@
 import { sliceItems, type PdfTextItem } from '@shared/pdfText'
+import { normalizeRect, type Rect } from '@shared/pdfArea'
 
 /** Matriz afim do PDF: [a, b, c, d, e, f]. */
 export type Matrix = readonly number[]
@@ -55,4 +56,57 @@ export function locateRange(
     if (first) return { page: p, top: Math.max(0, itemTop(viewportTransform, items[first.item])) }
   }
   return null
+}
+
+/** Caixa na tela, em pixels da escala 1, a partir do canto superior esquerdo da página. */
+export interface Box {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/**
+ * Onde um retângulo da área (pontos do PDF a partir do canto da página, y para
+ * cima) cai na página desenhada, em pixels da escala 1. Os quatro cantos
+ * passam pela transformação do viewport, então página girada também funciona.
+ */
+export function areaToBox(viewportTransform: Matrix, view: readonly number[], r: Rect): Box {
+  const [vx, vy] = view
+  const t = viewportTransform
+  const xs: number[] = []
+  const ys: number[] = []
+  for (const [x, y] of [
+    [r.x1, r.y1],
+    [r.x1, r.y2],
+    [r.x2, r.y1],
+    [r.x2, r.y2]
+  ]) {
+    const px = x + vx
+    const py = y + vy
+    xs.push(t[0] * px + t[2] * py + t[4])
+    ys.push(t[1] * px + t[3] * py + t[5])
+  }
+  const left = Math.min(...xs)
+  const top = Math.min(...ys)
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
+/** O caminho inverso: uma caixa desenhada na página vira o retângulo da área. */
+export function boxToArea(viewportTransform: Matrix, view: readonly number[], b: Box): Rect {
+  const [a, bb, c, d, e, f] = viewportTransform
+  const det = a * d - bb * c
+  const [vx, vy] = view
+  const xs: number[] = []
+  const ys: number[] = []
+  for (const [X, Y] of [
+    [b.left, b.top],
+    [b.left + b.width, b.top],
+    [b.left, b.top + b.height],
+    [b.left + b.width, b.top + b.height]
+  ]) {
+    xs.push((d * (X - e) - c * (Y - f)) / det - vx)
+    ys.push((-bb * (X - e) + a * (Y - f)) / det - vy)
+  }
+  return normalizeRect({ x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) })
 }

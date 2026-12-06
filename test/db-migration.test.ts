@@ -208,7 +208,7 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
 
     db.openDatabase(path)
 
-    expect(migrate.getSchemaVersion(db.getRaw())).toBe(3)
+    expect(migrate.getSchemaVersion(db.getRaw())).toBe(migrate.CURRENT_SCHEMA_VERSION)
     expect(repos.listDocuments().map((d) => d.name)).toEqual(['Doc'])
     const pdf = repos.createDocument({
       name: 'Artigo',
@@ -217,6 +217,31 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
       file: { mimeType: 'application/pdf', data: new Uint8Array([37, 80, 68, 70]) }
     })
     expect(repos.getDocumentFile(pdf.id)?.data).toEqual(new Uint8Array([37, 80, 68, 70]))
+  })
+
+  it('projeto da versão 3 ganha a coluna de área e o índice único só para texto', () => {
+    const path = join(tempDir, 'v3.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.pragma('user_version = 3')
+    raw.close()
+
+    db.openDatabase(path)
+
+    const r = db.getRaw()
+    expect(migrate.getSchemaVersion(r)).toBe(migrate.CURRENT_SCHEMA_VERSION)
+    const colunas = (t: string): string[] =>
+      (r.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(colunas('codings')).toContain('area')
+    expect(colunas('notes')).toContain('area')
+    const indices = (r.prepare("PRAGMA index_list('codings')").all() as Array<{ name: string }>).map((i) => i.name)
+    expect(indices).toContain('codings_unique_text_span')
+    expect(indices).not.toContain('codings_unique_span')
+    // as citações de antes continuam lá, como texto
+    expect(repos.listCodingsByDocument(1).map((c) => [c.startPos, c.endPos, c.area])).toEqual([
+      [0, 4, null],
+      [6, 10, null]
+    ])
   })
 
   it('migra um projeto legado completo sem perder código, citação nem coleção', () => {

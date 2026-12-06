@@ -1,6 +1,6 @@
 import { readFile } from 'fs/promises'
 import { v4 as uuid } from 'uuid'
-import type { ImportReport } from '@shared/types'
+import type { ImportReport, PageArea } from '@shared/types'
 import { getDb } from '../db'
 import { createHash } from 'crypto'
 import {
@@ -177,6 +177,23 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
         if (res.changes > 0) report.codings += 1
       }
     }
+    for (const q of doc.areas ?? []) {
+      for (const codeGuid of q.codeGuids) {
+        const codeId = codeIdByGuid.get(codeGuid)
+        if (!codeId) continue
+        db.insert(codings)
+          .values({
+            guid: uuid(),
+            documentId,
+            codeId,
+            startPos: Math.min(q.anchor, content.length),
+            endPos: Math.min(q.anchor, content.length),
+            area: q.area
+          })
+          .run()
+        report.codings += 1
+      }
+    }
     docGuidToId.set(doc.guid, documentId)
   }
 
@@ -189,7 +206,8 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
     documentId: number | null,
     start: number | null,
     end: number | null,
-    docLen: number
+    docLen: number,
+    area: PageArea | null = null
   ): void => {
     const found = noteBodyByGuid.get(guid)
     if (!found) {
@@ -199,7 +217,9 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
     let status: 'attached' | 'detached' = 'attached'
     let s = start
     let e = end
-    if (scope === 'excerpt') {
+    if (scope === 'excerpt' && area) {
+      s = e = Math.min(Math.max(0, s ?? 0), docLen)
+    } else if (scope === 'excerpt') {
       if (s == null || e == null || !Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e <= s || e > docLen) {
         status = 'detached'
         s = null
@@ -220,6 +240,7 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
         documentId,
         startPos: status === 'attached' ? s : null,
         endPos: status === 'attached' ? e : null,
+        area,
         anchorStatus: status,
         anchorText
       })
@@ -244,12 +265,18 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
         insertNote(guid, 'excerpt', documentId, sel.startPosition, sel.endPosition, docLen)
       }
     }
+    for (const q of doc.areas ?? []) {
+      for (const guid of q.noteGuids) {
+        insertNote(guid, 'excerpt', documentId, q.anchor, q.anchor, docLen, q.area)
+      }
+    }
   }
   // Notas em Notes sem nenhum NoteRef: preserva como nota de projeto + aviso.
   const referenced = new Set<string>([
     ...parsed.project.projectNoteGuids,
     ...docsNormalizados.flatMap((d) => d.noteGuids),
-    ...docsNormalizados.flatMap((d) => d.selections.flatMap((s) => s.noteGuids))
+    ...docsNormalizados.flatMap((d) => d.selections.flatMap((s) => s.noteGuids)),
+    ...docsNormalizados.flatMap((d) => (d.areas ?? []).flatMap((q) => q.noteGuids))
   ])
   for (const note of parsed.project.notes) {
     if (!referenced.has(note.guid)) {

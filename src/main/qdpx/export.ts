@@ -1,6 +1,6 @@
 import { writeFile } from 'fs/promises'
 import { v4 as uuid } from 'uuid'
-import type { ExportResult } from '@shared/types'
+import type { ExportResult, PageArea } from '@shared/types'
 import {
   getDocument,
   getDocumentFile,
@@ -18,6 +18,7 @@ import type {
   QdpxCode,
   QdpxDocument,
   QdpxNote,
+  QdpxPdfArea,
   QdpxPdfSource,
   QdpxSet,
   QdpxProject,
@@ -52,12 +53,39 @@ export function buildProjectFromDb(projectName: string): {
   }))
 
   const documentRecords = listDocuments()
+  // Citações e notas por área de cada PDF: saem só como PDFSelection, sem
+  // seleção de texto, que é como o ATLAS.ti grava uma área. Um retângulo com
+  // vários códigos é uma citação só.
+  const areasPorDoc = new Map<string, Map<string, QdpxPdfArea>>()
+  const chaveDaArea = (a: PageArea): string => `${a.page}:${a.x1}:${a.y1}:${a.x2}:${a.y2}`
+  const novaArea = (guid: string, a: PageArea): QdpxPdfArea => ({
+    guid,
+    name: `Área, página ${a.page + 1}`,
+    page: a.page,
+    // o formato só aceita inteiros: arredondar para fora mantém tudo dentro
+    firstX: Math.floor(a.x1),
+    firstY: Math.floor(a.y1),
+    secondX: Math.ceil(a.x2),
+    secondY: Math.ceil(a.y2),
+    codeGuids: [],
+    noteGuids: []
+  })
 
   const qdpxDocuments: QdpxDocument[] = documentRecords.map((docRecord) => {
     const doc = getDocument(docRecord.id)
     const codings = listCodingsByDocument(docRecord.id)
     const groupedBySpan = new Map<string, QdpxSelection>()
+    const areas = new Map<string, QdpxPdfArea>()
     for (const coding of codings) {
+      if (coding.area) {
+        const codeGuid = codeGuidById.get(coding.codeId)
+        if (!codeGuid) continue
+        const k = chaveDaArea(coding.area)
+        const area = areas.get(k) ?? novaArea(coding.guid, coding.area)
+        area.codeGuids.push(codeGuid)
+        areas.set(k, area)
+        continue
+      }
       const key = `${coding.startPos}-${coding.endPos}`
       const codeGuid = codeGuidById.get(coding.codeId)
       if (!codeGuid) continue
@@ -74,6 +102,7 @@ export function buildProjectFromDb(projectName: string): {
         })
       }
     }
+    areasPorDoc.set(docRecord.guid, areas)
     return {
       guid: docRecord.guid,
       name: docRecord.name,
@@ -98,6 +127,17 @@ export function buildProjectFromDb(projectName: string): {
     if (!qdpxDoc) continue
     // listNotesByDocument nunca devolve scope 'project' (só document/excerpt).
     for (const note of listNotesByDocument(docRecord.id)) {
+      if (note.scope === 'excerpt' && note.anchorStatus === 'attached' && note.area) {
+        qdpxNotes.push({ guid: note.guid, name: note.title, plainText: note.body, description: null })
+        // a nota vai na citação do mesmo retângulo, ou numa área só dela
+        const areas = areasPorDoc.get(docRecord.guid) ?? new Map<string, QdpxPdfArea>()
+        const k = chaveDaArea(note.area)
+        const area = areas.get(k) ?? novaArea(uuid(), note.area)
+        area.noteGuids.push(note.guid)
+        areas.set(k, area)
+        areasPorDoc.set(docRecord.guid, areas)
+        continue
+      }
       if (note.scope === 'document' || note.anchorStatus === 'detached' || note.startPos == null || note.endPos == null) {
         if (note.scope === 'excerpt' && note.anchorStatus === 'detached') {
           warnings.push(`Nota "${note.title ?? 'sem título'}" perdeu a âncora e foi exportada no documento "${docRecord.name}".`)
@@ -147,7 +187,7 @@ export function buildProjectFromDb(projectName: string): {
           name: nomeDaCitacao(doc.plainText.slice(sel.startPosition, sel.endPosition))
         }))
       },
-      areas: [],
+      areas: [...(areasPorDoc.get(doc.guid)?.values() ?? [])],
       noteGuids: doc.noteGuids
     })
   }

@@ -108,7 +108,11 @@ describe.skipIf(!nativeOk)('PDF no .qdpx', () => {
     const nomes = new Map(repos.listCodes().map((c) => [c.id, c.name]))
     return repos
       .listCodingsByDocument(docId)
-      .map((c) => `${nomes.get(c.codeId)}: ${doc.plainText.slice(c.startPos, c.endPos).replace(/\s+/g, ' ')}`)
+      .map((c) =>
+        c.area
+          ? `${nomes.get(c.codeId)}: [área p${c.area.page + 1}]`
+          : `${nomes.get(c.codeId)}: ${doc.plainText.slice(c.startPos, c.endPos).replace(/\s+/g, ' ')}`
+      )
       .sort()
   }
 
@@ -118,22 +122,95 @@ describe.skipIf(!nativeOk)('PDF no .qdpx', () => {
     expect(doc.originalFormat).toBe('pdf')
     expect(doc.name).toBe('entrevista')
     expect(repos.getDocumentFile(doc.id)?.data.slice(0, 5)).toEqual(new TextEncoder().encode('%PDF-'))
-    // a que atravessa página é uma citação só, inteira
-    expect(citacoes(doc.id)).toEqual(['Medo: medo de falar', 'Medo: na escola. A pressao'])
-    // só a área solta é avisada; o par e o pedaço da página seguinte não
-    expect(report.skipped).toEqual([
-      'PDF "entrevista.pdf": 1 citação por área (página 2) — o LivreAnalise ainda não marca áreas'
+    // a que atravessa página é uma citação só, inteira; a área solta vira
+    // citação por área, e o par e o pedaço da página seguinte não
+    expect(citacoes(doc.id)).toEqual([
+      'Grafico: [área p2]',
+      'Medo: medo de falar',
+      'Medo: na escola. A pressao'
     ])
+    const area = repos.listCodingsByDocument(doc.id).find((c) => c.area)!.area
+    expect(area).toEqual({ page: 1, x1: 300, y1: 300, x2: 500, y2: 500 })
+    expect(report.skipped).toEqual([])
   })
 
-  it('nota da citação de texto fica no trecho; a da área vira nota do documento', async () => {
+  it('nota da citação de texto fica no trecho; a da área fica na área', async () => {
     await importar(await qdpxDoAtlas())
     const [doc] = repos.listDocuments()
     const notas = repos.listNotesByDocument(doc.id)
     const trecho = notas.find((n) => n.title === 'Sobre o medo')!
     expect(trecho.scope).toBe('excerpt')
     expect(repos.getDocument(doc.id)!.plainText.slice(trecho.startPos!, trecho.endPos!)).toBe('medo de falar')
-    expect(notas.find((n) => n.title === 'Sobre o grafico')?.scope).toBe('document')
+    const daArea = notas.find((n) => n.title === 'Sobre o grafico')!
+    expect(daArea.scope).toBe('excerpt')
+    expect(daArea.area).toMatchObject({ page: 1, x1: 300, y1: 300, x2: 500, y2: 500 })
+  })
+
+  it('área sobre texto fica ancorada nele; área fora das páginas não entra', async () => {
+    const buffer = await qdpxDoAtlas()
+    const zip = await JSZip.loadAsync(buffer)
+    const xml = (await zip.file('project.qde')!.async('string'))
+      // a área da página 2 passa a cobrir a primeira linha dela
+      .replace('firstX="300" firstY="300" secondX="500" secondY="500"', 'firstX="60" firstY="714" secondX="400" secondY="740"')
+      .replace(
+        '<Representation',
+        `<PDFSelection guid="S9" name="fora" page="7" firstX="1" firstY="1" secondX="9" secondY="9">
+        <Coding guid="K9"><CodeRef targetGUID="${COD_GRAF}"/></Coding>
+      </PDFSelection>
+      <Representation`
+      )
+    zip.file('project.qde', xml)
+    const report = await importar(await zip.generateAsync({ type: 'nodebuffer' }))
+    const [doc] = repos.listDocuments()
+    const texto = repos.getDocument(doc.id)!.plainText
+    const area = repos.listCodingsByDocument(doc.id).find((c) => c.area)!
+    expect(area.startPos).toBe(texto.indexOf('A pressao'))
+    expect(area.endPos).toBe(area.startPos)
+    expect(report.skipped).toEqual([
+      'PDF "entrevista.pdf": 1 citação por área aponta para fora das páginas do arquivo e não entrou'
+    ])
+  })
+
+  it('ida e volta de área: sai só como PDFSelection, com os códigos e a nota juntos', async () => {
+    const bytes = minimalPdf([['Figura 1: o fluxo'], []])
+    const texto = (await (await import('../src/main/services/pdfExtract')).extractPdf(bytes)).text
+    const doc = repos.createDocument({
+      name: 'Relatorio',
+      plainText: texto,
+      originalFormat: 'pdf',
+      file: { mimeType: 'application/pdf', data: bytes }
+    })
+    const medo = repos.createCode({ name: 'Medo', color: '#f00' })
+    const graf = repos.createCode({ name: 'Grafico', color: '#0f0' })
+    const area = { page: 1, x1: 100.25, y1: 200, x2: 300, y2: 400.5 }
+    repos.createCoding({ documentId: doc.id, codeId: medo.id, startPos: 0, endPos: 0, area })
+    repos.createCoding({ documentId: doc.id, codeId: graf.id, startPos: 0, endPos: 0, area })
+    repos.createNote({ scope: 'excerpt', documentId: doc.id, startPos: 0, endPos: 0, area, body: 'obs' })
+
+    const { project, warnings } = exportMod.buildProjectFromDb('P')
+    await exportMod.addPdfAreas(project.pdfSources ?? [], warnings)
+    const [src] = project.pdfSources!
+    expect(src.representation.selections).toEqual([])
+    expect(src.areas).toHaveLength(1)
+    expect(src.areas[0]).toMatchObject({
+      name: 'Área, página 2',
+      page: 1,
+      firstX: 100,
+      firstY: 200,
+      secondX: 300,
+      secondY: 401
+    })
+    expect(src.areas[0].codeGuids).toHaveLength(2)
+    expect(src.areas[0].noteGuids).toHaveLength(1)
+
+    db.openDatabase(':memory:')
+    const report = await importar(await serialize.serializeQdpx(project))
+    expect(report.skipped).toEqual([])
+    const [volta] = repos.listDocuments()
+    expect(citacoes(volta.id)).toEqual(['Grafico: [área p2]', 'Medo: [área p2]'])
+    const [nota] = repos.listNotesByDocument(volta.id)
+    expect(nota.area).toMatchObject({ page: 1, x1: 100, y1: 200, x2: 300, y2: 401 })
+    expect(nota.body).toBe('obs')
   })
 
   it('sem o arquivo PDF, entra como texto com as citações certas apesar do \\r\\n', async () => {

@@ -9,7 +9,17 @@ import {
   useRef,
   useState
 } from 'react'
-import { ChevronDown, ChevronUp, FileText, Minus, MoveHorizontal, Plus, Search, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Minus,
+  MoveHorizontal,
+  Plus,
+  Search,
+  SquareDashed,
+  X
+} from 'lucide-react'
 import {
   RenderingCancelledException,
   TextLayer,
@@ -28,13 +38,14 @@ import { acharOcorrencias } from '@shared/busca'
 import { pdfHasText, sliceItems } from '@shared/pdfText'
 import { packBarColumns } from '@/lib/barLayout'
 import { loadPdf, readPdf, type LoadedPdf, type PdfPageInfo } from '@/lib/pdf'
-import { locateRange } from '@/lib/pdfGeometry'
+import { areaToBox, boxToArea, locateRange, type Box } from '@/lib/pdfGeometry'
+import { areaAnchor } from '@shared/pdfArea'
 import { formatCount } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
 import { Button } from '@/components/ui/button'
 import { CodeLane, type Bar } from './CodeLane'
 import { SelectionActions, type PendingSelection } from './SelectionActions'
-import type { CodeWithCount } from '@shared/types'
+import type { CodeWithCount, PageArea } from '@shared/types'
 
 // Folgas da coluna de páginas, em pixels de tela: em cima, entre páginas e dos
 // lados. As alturas das páginas saem delas, sem medir o DOM.
@@ -95,6 +106,30 @@ interface Handles {
   color: string
 }
 
+/** Um retângulo para desenhar sobre a página: citação, nota ou área nova. */
+interface AreaMark {
+  key: string
+  area: PageArea
+  style: CSSProperties
+}
+
+/** Mover a área inteira, ou puxar um lado ou canto dela. */
+type AreaDragMode = 'move' | 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
+const AREA_HANDLES: Array<{ mode: Exclude<AreaDragMode, 'move'>; x: number; y: number; cursor: string }> = [
+  { mode: 'nw', x: 0, y: 0, cursor: 'nwse-resize' },
+  { mode: 'n', x: 0.5, y: 0, cursor: 'ns-resize' },
+  { mode: 'ne', x: 1, y: 0, cursor: 'nesw-resize' },
+  { mode: 'e', x: 1, y: 0.5, cursor: 'ew-resize' },
+  { mode: 'se', x: 1, y: 1, cursor: 'nwse-resize' },
+  { mode: 's', x: 0.5, y: 1, cursor: 'ns-resize' },
+  { mode: 'sw', x: 0, y: 1, cursor: 'nesw-resize' },
+  { mode: 'w', x: 0, y: 0.5, cursor: 'ew-resize' }
+]
+
+// Menor lado de uma área, em pixels de tela: abaixo disso o arrasto foi um clique.
+const AREA_MIN = 6
+
 interface PdfPageProps {
   doc: PDFDocumentProxy
   index: number
@@ -106,6 +141,10 @@ interface PdfPageProps {
   styleFor: (seg: DisplaySegment) => CSSProperties
   handles: Handles | null
   onHandleDown: (end: 'start' | 'end') => void
+  areas: AreaMark[]
+  /** A citação por área selecionada nesta página, com as alças para ajustar. */
+  selectedArea: { area: PageArea; color: string } | null
+  onAreaDown: (mode: AreaDragMode, e: React.MouseEvent) => void
   register: (index: number, el: HTMLDivElement | null) => void
 }
 
@@ -125,6 +164,9 @@ const PdfPage = memo(function PdfPage({
   styleFor,
   handles,
   onHandleDown,
+  areas,
+  selectedArea,
+  onAreaDown,
   register
 }: PdfPageProps): JSX.Element {
   const pageRef = useRef<HTMLDivElement>(null)
@@ -241,6 +283,11 @@ const PdfPage = memo(function PdfPage({
 
   const width = info.width * scale
   const height = info.height * scale
+  const boxOf = (area: PageArea): Box => {
+    const b = areaToBox(info.viewportTransform, info.view, area)
+    return { left: b.left * scale, top: b.top * scale, width: b.width * scale, height: b.height * scale }
+  }
+  const sel = selectedArea ? boxOf(selectedArea.area) : null
   const dot = (side: 'start' | 'end', r: Rect): JSX.Element => (
     <span
       key={side}
@@ -296,8 +343,47 @@ const PdfPage = memo(function PdfPage({
             />
           ))
         )}
+        {areas.map((m) => (
+          <div key={m.key} className="absolute" style={{ ...boxOf(m.area), ...m.style }} />
+        ))}
       </div>
       <div ref={layerRef} className="textLayer" />
+      {selectedArea && sel && (
+        <div className="pointer-events-none absolute inset-0 z-[3]">
+          <div
+            className="absolute"
+            style={{ ...sel, cursor: 'move', pointerEvents: 'auto', outline: `1px dashed ${selectedArea.color}` }}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return
+              e.preventDefault()
+              e.stopPropagation()
+              onAreaDown('move', e)
+            }}
+          />
+          {AREA_HANDLES.map((h) => (
+            <span
+              key={h.mode}
+              className="absolute rounded-sm"
+              style={{
+                width: 9,
+                height: 9,
+                left: sel.left + sel.width * h.x - 4.5,
+                top: sel.top + sel.height * h.y - 4.5,
+                backgroundColor: selectedArea.color,
+                boxShadow: '0 0 0 1.5px white',
+                cursor: h.cursor,
+                pointerEvents: 'auto'
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return
+                e.preventDefault()
+                e.stopPropagation()
+                onAreaDown(h.mode, e)
+              }}
+            />
+          ))}
+        </div>
+      )}
       {(handleRects.start || handleRects.end) && (
         <div className="pointer-events-none absolute inset-0 z-[3]">
           {handleRects.start && dot('start', handleRects.start)}
@@ -501,14 +587,23 @@ export function PdfViewer(): JSX.Element {
     },
     [loaded, geometry, pageTops, scale]
   )
-  const scrollToRange = useCallback(
-    (start: number, end: number): void => {
-      const el = scrollRef.current
-      const top = topOf(start, end)
-      if (!el || top == null) return
-      el.scrollTo({ top: Math.max(0, top - el.clientHeight / 3) })
+  // Altura, no conteúdo rolável, do topo de uma área.
+  const areaTop = useCallback(
+    (area: PageArea): number | null => {
+      const info = loaded?.pages[area.page]
+      if (!info) return null
+      return pageTops[area.page] + areaToBox(info.viewportTransform, info.view, area).top * scale
     },
-    [topOf]
+    [loaded, pageTops, scale]
+  )
+  const scrollToTop = useCallback((top: number | null): void => {
+    const el = scrollRef.current
+    if (!el || top == null) return
+    el.scrollTo({ top: Math.max(0, top - el.clientHeight / 3) })
+  }, [])
+  const scrollToRange = useCallback(
+    (start: number, end: number): void => scrollToTop(topOf(start, end)),
+    [topOf, scrollToTop]
   )
 
   const [pending, setPending] = useState<PendingSelection | null>(null)
@@ -518,6 +613,22 @@ export function PdfViewer(): JSX.Element {
   const [dragPreviewPos, setDragPreviewPos] = useState<number | null>(null)
   const [flashNoteId, setFlashNoteId] = useState<number | null>(null)
   const [flashCodingId, setFlashCodingId] = useState<number | null>(null)
+  const [areaMode, setAreaMode] = useState(false)
+  // A área sendo desenhada, enquanto o botão do mouse está apertado.
+  const [draftArea, setDraftArea] = useState<PageArea | null>(null)
+  const drawRef = useRef<{ page: number; x: number; y: number; el: HTMLElement } | null>(null)
+  const [drawing, setDrawing] = useState(false)
+  // O clique que fecha o desenho não pode selecionar outra coisa embaixo.
+  const justDrewRef = useRef(false)
+  const [areaDrag, setAreaDrag] = useState<{
+    codingId: number
+    mode: AreaDragMode
+    page: number
+    clientX: number
+    clientY: number
+    box: Box
+  } | null>(null)
+  const [areaPreview, setAreaPreview] = useState<{ codingId: number; area: PageArea } | null>(null)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [termo, setTermo] = useState('')
   const [hitAtual, setHitAtual] = useState(0)
@@ -557,6 +668,144 @@ export function PdfViewer(): JSX.Element {
     }
   }, [dragging, codings, text, updateCoding])
 
+  /**
+   * A caixa desenhada (pixels de tela, a partir do canto da página) vira a
+   * área: o retângulo em pontos do PDF e a âncora no texto.
+   */
+  const areaFromBox = useCallback(
+    (page: number, box: Box): { area: PageArea; anchor: number } | null => {
+      const info = loaded?.pages[page]
+      if (!loaded || !info) return null
+      const rect = boxToArea(info.viewportTransform, info.view, {
+        left: box.left / scale,
+        top: box.top / scale,
+        width: box.width / scale,
+        height: box.height / scale
+      })
+      const anchor = areaAnchor(info.items, loaded.layout.itemStarts[page], info.view, rect)
+      return { area: { page, ...rect }, anchor: anchor ?? loaded.layout.pageStarts[page] }
+    },
+    [loaded, scale]
+  )
+
+  // Desenhar uma área nova: do ponto onde o botão desceu até onde está agora,
+  // sem sair da página.
+  useEffect(() => {
+    if (!drawing) return
+    const boxAt = (e: MouseEvent): Box | null => {
+      const d = drawRef.current
+      if (!d) return null
+      const r = d.el.getBoundingClientRect()
+      const x = Math.max(0, Math.min(r.width, e.clientX - r.left))
+      const y = Math.max(0, Math.min(r.height, e.clientY - r.top))
+      return { left: Math.min(x, d.x), top: Math.min(y, d.y), width: Math.abs(x - d.x), height: Math.abs(y - d.y) }
+    }
+    const onMove = (e: MouseEvent): void => {
+      const box = boxAt(e)
+      const d = drawRef.current
+      if (!box || !d || box.width < AREA_MIN || box.height < AREA_MIN) {
+        setDraftArea(null)
+        return
+      }
+      setDraftArea(areaFromBox(d.page, box)?.area ?? null)
+    }
+    const onUp = (e: MouseEvent): void => {
+      const box = boxAt(e)
+      const d = drawRef.current
+      drawRef.current = null
+      setDrawing(false)
+      setDraftArea(null)
+      justDrewRef.current = false
+      if (!box || !d || box.width < AREA_MIN || box.height < AREA_MIN) return
+      const result = areaFromBox(d.page, box)
+      if (!result) return
+      justDrewRef.current = true
+      setSelectedCodingId(null)
+      setPending({ start: result.anchor, end: result.anchor, x: e.clientX, y: e.clientY + 6, area: result.area })
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [drawing, areaFromBox])
+
+  // Mover ou redimensionar a área selecionada; ao soltar, a âncora é medida
+  // de novo e a citação é gravada (e entra no desfazer).
+  useEffect(() => {
+    if (!areaDrag || !loaded) return
+    const info = loaded.pages[areaDrag.page]
+    const W = info.width * scale
+    const H = info.height * scale
+    let last: Box | null = null
+    const boxAt = (e: MouseEvent): Box => {
+      const dx = e.clientX - areaDrag.clientX
+      const dy = e.clientY - areaDrag.clientY
+      const b = areaDrag.box
+      if (areaDrag.mode === 'move') {
+        return {
+          ...b,
+          left: Math.max(0, Math.min(W - b.width, b.left + dx)),
+          top: Math.max(0, Math.min(H - b.height, b.top + dy))
+        }
+      }
+      let l = b.left
+      let t = b.top
+      let r = b.left + b.width
+      let btm = b.top + b.height
+      const m = areaDrag.mode
+      if (m.includes('w')) l = Math.max(0, Math.min(r - AREA_MIN, l + dx))
+      if (m.includes('e')) r = Math.min(W, Math.max(l + AREA_MIN, r + dx))
+      if (m.includes('n')) t = Math.max(0, Math.min(btm - AREA_MIN, t + dy))
+      if (m.includes('s')) btm = Math.min(H, Math.max(t + AREA_MIN, btm + dy))
+      return { left: l, top: t, width: r - l, height: btm - t }
+    }
+    const onMove = (e: MouseEvent): void => {
+      last = boxAt(e)
+      const result = areaFromBox(areaDrag.page, last)
+      if (result) setAreaPreview({ codingId: areaDrag.codingId, area: result.area })
+    }
+    const onUp = (e: MouseEvent): void => {
+      const moved = e.clientX !== areaDrag.clientX || e.clientY !== areaDrag.clientY
+      const result = moved ? areaFromBox(areaDrag.page, boxAt(e)) : null
+      setAreaDrag(null)
+      if (!result) {
+        setAreaPreview(null)
+        return
+      }
+      setAreaPreview({ codingId: areaDrag.codingId, area: result.area })
+      // a prévia fica até a lista nova chegar, para a área não voltar e pular
+      void updateCoding(areaDrag.codingId, result.anchor, result.anchor, result.area).finally(() =>
+        setAreaPreview(null)
+      )
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+  }, [areaDrag, loaded, scale, areaFromBox, updateCoding])
+
+  const onAreaDown = useCallback(
+    (mode: AreaDragMode, e: React.MouseEvent): void => {
+      const coding = codings.find((c) => c.id === selectedCodingId)
+      const info = coding?.area ? loaded?.pages[coding.area.page] : undefined
+      if (!coding?.area || !info) return
+      const b = areaToBox(info.viewportTransform, info.view, coding.area)
+      setAreaDrag({
+        codingId: coding.id,
+        mode,
+        page: coding.area.page,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        box: { left: b.left * scale, top: b.top * scale, width: b.width * scale, height: b.height * scale }
+      })
+    },
+    [codings, selectedCodingId, loaded, scale]
+  )
+
   const previewCodings = useMemo(() => {
     if (!dragging || dragPreviewPos == null) return codings
     return codings.map((c) => {
@@ -575,6 +824,7 @@ export function PdfViewer(): JSX.Element {
           (n): n is typeof n & { startPos: number; endPos: number } =>
             n.scope === 'excerpt' &&
             n.anchorStatus === 'attached' &&
+            n.area == null &&
             n.startPos != null &&
             n.endPos != null
         )
@@ -589,7 +839,13 @@ export function PdfViewer(): JSX.Element {
   const hitIndex = Math.min(hitAtual, hits.length - 1)
 
   const displaySegments = useMemo(() => {
-    const segs = markPendingSelection(computeSegments(text.length, previewCodings), pending)
+    const segs = markPendingSelection(
+      computeSegments(
+        text.length,
+        previewCodings.filter((c) => c.area == null)
+      ),
+      pending?.area ? null : pending
+    )
     return markSearchHits(markNoteAnchors(segs, noteAnchors), hits).filter(
       (s) => s.codingIds.length > 0 || s.isPending || s.noteIds.length > 0 || (s.hitIds?.length ?? 0) > 0
     )
@@ -632,9 +888,63 @@ export function PdfViewer(): JSX.Element {
     [codings, codeMap, hoverCoding, selectedCodingId, flashNoteId, flashCodingId, hitIndex]
   )
 
+  // Áreas de cada página: citações (com a prévia de quem está sendo movida),
+  // notas e a área nova, desenhada ou esperando o código.
+  const areaMarksByPage = useMemo(() => {
+    if (!loaded) return []
+    const out: AreaMark[][] = loaded.pages.map(() => [])
+    const push = (m: AreaMark): void => {
+      out[m.area.page]?.push(m)
+    }
+    for (const c of codings) {
+      if (!c.area) continue
+      const area = areaPreview?.codingId === c.id ? areaPreview.area : c.area
+      const color = codeMap.get(c.codeId)?.color ?? '#888'
+      const forte = c.id === hoverCoding || c.id === selectedCodingId
+      push({
+        key: `c${c.id}`,
+        area,
+        style:
+          flashCodingId === c.id
+            ? { backgroundColor: 'rgba(250, 204, 21, 0.6)' }
+            : {
+                backgroundColor: `${color}${forte ? '40' : '1f'}`,
+                border: `2px solid ${color}${ALPHA.bar}`
+              }
+      })
+    }
+    for (const n of documentNotes) {
+      if (!n.area || n.scope !== 'excerpt' || n.anchorStatus !== 'attached') continue
+      push({
+        key: `n${n.id}`,
+        area: n.area,
+        style:
+          flashNoteId === n.id
+            ? { backgroundColor: 'rgba(250, 204, 21, 0.6)' }
+            : { border: '2px dotted rgba(30, 64, 175, 0.9)' }
+      })
+    }
+    const nova = draftArea ?? pending?.area
+    if (nova) {
+      push({
+        key: 'nova',
+        area: nova,
+        style: { backgroundColor: 'rgba(37, 99, 235, 0.12)', border: '2px dashed rgba(37, 99, 235, 0.9)' }
+      })
+    }
+    return out
+  }, [loaded, codings, areaPreview, codeMap, hoverCoding, selectedCodingId, flashCodingId, documentNotes, flashNoteId, draftArea, pending])
+
+  const selectedArea = useMemo(() => {
+    const c = codings.find((x) => x.id === selectedCodingId)
+    if (!c?.area) return null
+    const area = areaPreview?.codingId === c.id ? areaPreview.area : c.area
+    return { area, color: codeMap.get(c.codeId)?.color ?? '#888' }
+  }, [codings, selectedCodingId, areaPreview, codeMap])
+
   const selectedCoding = useMemo(() => {
     const c = previewCodings.find((x) => x.id === selectedCodingId)
-    if (!c) return null
+    if (!c || c.area) return null
     return { startPos: c.startPos, endPos: c.endPos, color: codeMap.get(c.codeId)?.color ?? '#888' }
   }, [previewCodings, selectedCodingId, codeMap])
   const handlesFor = useCallback(
@@ -661,7 +971,7 @@ export function PdfViewer(): JSX.Element {
   useLayoutEffect(() => {
     const raw = codings
       .map((c) => {
-        const top = topOf(c.startPos, c.endPos)
+        const top = c.area ? areaTop(c.area) : topOf(c.startPos, c.endPos)
         const code = codeMap.get(c.codeId)
         if (top == null || !code) return null
         return { codingId: c.id, codeId: c.codeId, color: code.color, name: code.name, top }
@@ -671,12 +981,12 @@ export function PdfViewer(): JSX.Element {
     columnFloorRef.current = layout.columnCount
     setBars(layout.bars)
     setColumnCount(layout.columnCount)
-  }, [codings, codeMap, topOf])
+  }, [codings, codeMap, topOf, areaTop])
 
   // Seleção do mouse → trecho pendente, com o popover de códigos.
   const handleMouseUp = (): void => {
     document.querySelectorAll('.textLayer.selecting').forEach((l) => l.classList.remove('selecting'))
-    if (dragging) return
+    if (dragging || areaMode || areaDrag) return
     const selection = window.getSelection()
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
@@ -693,13 +1003,39 @@ export function PdfViewer(): JSX.Element {
   // Clique sem arrastar: sobre um trecho codificado seleciona a citação (e
   // mostra as alças para ajustar), fora dele limpa a seleção.
   const handleClick = (e: React.MouseEvent): void => {
+    if (justDrewRef.current) {
+      justDrewRef.current = false
+      return
+    }
     const selection = window.getSelection()
     if (selection && !selection.isCollapsed) return
-    const pos = posFromPoint(e.clientX, e.clientY)
+    const pos = areaMode ? null : posFromPoint(e.clientX, e.clientY)
     const seg =
       pos == null ? undefined : displaySegments.find((s) => s.codingIds.length > 0 && s.start <= pos && pos < s.end)
-    setSelectedCodingId(seg ? seg.codingIds[seg.codingIds.length - 1] : null)
-    if (seg) setPending(null)
+    const id = seg ? seg.codingIds[seg.codingIds.length - 1] : areaAt(e)
+    setSelectedCodingId(id)
+    if (id != null) setPending(null)
+  }
+
+  // A citação por área sob o ponto clicado; com áreas uma dentro da outra,
+  // a menor, que é a que o clique mira.
+  const areaAt = (e: React.MouseEvent): number | null => {
+    const pageEl = (e.target as Element).closest<HTMLElement>('[data-page]')
+    const info = pageEl ? loaded?.pages[Number(pageEl.dataset.page)] : undefined
+    if (!pageEl || !info) return null
+    const page = Number(pageEl.dataset.page)
+    const r = pageEl.getBoundingClientRect()
+    const x = (e.clientX - r.left) / scale
+    const y = (e.clientY - r.top) / scale
+    let melhor: { id: number; tamanho: number } | null = null
+    for (const c of codings) {
+      if (c.area?.page !== page) continue
+      const b = areaToBox(info.viewportTransform, info.view, c.area)
+      if (x < b.left || x > b.left + b.width || y < b.top || y > b.top + b.height) continue
+      const tamanho = b.width * b.height
+      if (!melhor || tamanho < melhor.tamanho) melhor = { id: c.id, tamanho }
+    }
+    return melhor?.id ?? null
   }
 
   // Navegação vinda de fora (nota no painel, "localizar" no painel de códigos).
@@ -710,18 +1046,20 @@ export function PdfViewer(): JSX.Element {
       clearNavigateNote()
       return
     }
-    scrollToRange(note.startPos, note.endPos)
+    if (note.area) scrollToTop(areaTop(note.area))
+    else scrollToRange(note.startPos, note.endPos)
     setFlashNoteId(note.id)
     clearNavigateNote()
     const timer = setTimeout(() => setFlashNoteId(null), 2500)
     return () => clearTimeout(timer)
-  }, [navigateNoteId, documentNotes, clearNavigateNote, loaded, scrollToRange])
+  }, [navigateNoteId, documentNotes, clearNavigateNote, loaded, scrollToRange, scrollToTop, areaTop])
 
   useEffect(() => {
     if (locateCodingId == null || !loaded) return
     const coding = codings.find((c) => c.id === locateCodingId)
     if (!coding) return
-    scrollToRange(coding.startPos, coding.endPos)
+    if (coding.area) scrollToTop(areaTop(coding.area))
+    else scrollToRange(coding.startPos, coding.endPos)
     setFlashCodingId(coding.id)
     const timer = setTimeout(() => setFlashCodingId(null), 2500)
     return () => clearTimeout(timer)
@@ -736,6 +1074,10 @@ export function PdfViewer(): JSX.Element {
   }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && areaMode && !buscaAberta && !pending) {
+        setAreaMode(false)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         setBuscaAberta(true)
@@ -757,7 +1099,7 @@ export function PdfViewer(): JSX.Element {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buscaAberta, hits.length])
+  }, [buscaAberta, hits.length, areaMode, pending])
   useEffect(() => {
     setHitAtual(0)
     if (termo.trim() !== '') setBuscaSeq((n) => n + 1)
@@ -856,6 +1198,24 @@ export function PdfViewer(): JSX.Element {
           </div>
           <Button
             size="sm"
+            variant={areaMode ? 'secondary' : 'ghost'}
+            title={
+              areaMode
+                ? 'Marcando áreas: arraste sobre a página. Clique de novo ou Esc para voltar a selecionar texto.'
+                : 'Marcar área: arraste um retângulo sobre figura, tabela ou página digitalizada'
+            }
+            aria-pressed={areaMode}
+            onClick={() => {
+              setAreaMode((v) => !v)
+              setPending(null)
+              window.getSelection()?.removeAllRanges()
+            }}
+            disabled={!loaded}
+          >
+            <SquareDashed className="h-4 w-4" /> Área
+          </Button>
+          <Button
+            size="sm"
             variant={buscaAberta ? 'secondary' : 'ghost'}
             title="Buscar no documento (Ctrl+F)"
             onClick={() => {
@@ -922,8 +1282,8 @@ export function PdfViewer(): JSX.Element {
 
       {semTexto && (
         <p className="border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-600 dark:text-amber-400">
-          Este PDF não tem texto selecionável (parece digitalizado): dá para lê-lo, mas ainda não
-          dá para codificar trechos dele.
+          Este PDF não tem texto selecionável (parece digitalizado): para codificar, use o botão
+          Área e marque a região da página.
         </p>
       )}
 
@@ -931,14 +1291,40 @@ export function PdfViewer(): JSX.Element {
         ref={scrollRef}
         onScroll={onScroll}
         className="relative flex-1 overflow-auto bg-muted/40"
-        style={dragging ? { cursor: 'col-resize', userSelect: 'none' } : undefined}
+        style={
+          dragging
+            ? { cursor: 'col-resize', userSelect: 'none' }
+            : areaDrag
+              ? { userSelect: 'none' }
+              : undefined
+        }
       >
         <div className="relative flex" style={{ minHeight: totalHeight || '100%' }}>
           <div
             ref={pagesRef}
-            className="min-w-0 flex-1"
+            className={areaMode ? 'pdf-area-mode min-w-0 flex-1' : 'min-w-0 flex-1'}
             style={{ paddingTop: PAD_TOP, paddingLeft: PAD_X, paddingRight: PAD_X }}
             onMouseDown={(e) => {
+              // um desenho que terminou fora da página não teve o clique que
+              // consumiria a marca; o gesto novo começa limpo
+              justDrewRef.current = false
+              if (areaMode) {
+                const pageEl = (e.target as Element).closest<HTMLElement>('[data-page]')
+                if (e.button !== 0 || !pageEl) return
+                // sem isto o arrasto também selecionaria o texto embaixo
+                e.preventDefault()
+                window.getSelection()?.removeAllRanges()
+                const r = pageEl.getBoundingClientRect()
+                drawRef.current = {
+                  page: Number(pageEl.dataset.page),
+                  x: e.clientX - r.left,
+                  y: e.clientY - r.top,
+                  el: pageEl
+                }
+                setPending(null)
+                setDrawing(true)
+                return
+              }
               ;(e.target as Element).closest('.textLayer')?.classList.add('selecting')
             }}
             onMouseUp={handleMouseUp}
@@ -962,6 +1348,9 @@ export function PdfViewer(): JSX.Element {
                   styleFor={styleFor}
                   handles={handlesFor(i)}
                   onHandleDown={onHandleDown}
+                  areas={areaMarksByPage[i]}
+                  selectedArea={selectedArea?.area.page === i ? selectedArea : null}
+                  onAreaDown={onAreaDown}
                   register={registerPage}
                 />
               ))

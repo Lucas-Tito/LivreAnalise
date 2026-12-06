@@ -36,6 +36,8 @@ export interface PdfPageInfo {
   height: number
   /** Transformação do viewport na escala 1: PDF (y para cima) para a tela. */
   viewportTransform: number[]
+  /** Caixa da página no PDF, [x1, y1, x2, y2]: a origem das áreas marcadas. */
+  view: number[]
   /** O conteúdo de texto exato que a camada de texto vai receber. */
   textContent: TextContent
   items: TextItem[]
@@ -63,6 +65,7 @@ export async function readPdf(doc: PDFDocumentProxy, signal: { cancelled: boolea
       width: viewport.width,
       height: viewport.height,
       viewportTransform: viewport.transform,
+      view: [...page.view],
       textContent,
       items: onlyTextItems(textContent.items) as TextItem[]
     })
