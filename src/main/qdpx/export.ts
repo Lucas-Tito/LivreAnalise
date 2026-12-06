@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid'
 import type { ExportResult } from '@shared/types'
 import {
   getDocument,
+  getDocumentFile,
   listCodes,
   listCodingsByDocument,
   listDocuments,
@@ -11,10 +12,13 @@ import {
   listNotesByDocument,
   listProjectNotes
 } from '../db/repositories'
+import { extractPdfGeometry } from '../services/pdfExtract'
+import { areasDoTrecho } from './pdfSelections'
 import type {
   QdpxCode,
   QdpxDocument,
   QdpxNote,
+  QdpxPdfSource,
   QdpxSet,
   QdpxProject,
   QdpxSelection
@@ -48,17 +52,6 @@ export function buildProjectFromDb(projectName: string): {
   }))
 
   const documentRecords = listDocuments()
-  // Até o .qdpx levar o PDF original (PDFSource), o PDF sai como o texto
-  // extraído dele, com as citações no lugar certo desse texto.
-  const pdfs = documentRecords.filter((d) => d.originalFormat === 'pdf')
-  if (pdfs.length > 0) {
-    warnings.push(
-      `${pdfs.length === 1 ? 'O PDF' : `Os ${pdfs.length} PDFs`} (${pdfs
-        .map((d) => `"${d.name}"`)
-        .join(', ')}) ${pdfs.length === 1 ? 'foi exportado' : 'foram exportados'} só como texto: ` +
-        'as citações e as notas vão junto, mas o arquivo PDF ainda não entra no .qdpx.'
-    )
-  }
 
   const qdpxDocuments: QdpxDocument[] = documentRecords.map((docRecord) => {
     const doc = getDocument(docRecord.id)
@@ -132,17 +125,90 @@ export function buildProjectFromDb(projectName: string): {
     }
   }
 
+  // PDFs saem como PDFSource: o arquivo original mais a representação em
+  // texto, onde ficam as seleções (as mesmas de um documento de texto). Os
+  // retângulos de cada citação entram depois, em addPdfAreas, porque medi-los
+  // precisa do pdf.js, que é assíncrono.
+  const pdfIds = new Set(documentRecords.filter((d) => d.originalFormat === 'pdf').map((d) => d.guid))
+  const pdfSources: QdpxPdfSource[] = []
+  for (const doc of qdpxDocuments) {
+    if (!pdfIds.has(doc.guid)) continue
+    const record = documentRecords.find((d) => d.guid === doc.guid)!
+    const file = getDocumentFile(record.id)
+    pdfSources.push({
+      guid: doc.guid,
+      name: doc.name,
+      data: file?.data ?? null,
+      representation: {
+        guid: uuid(),
+        plainText: doc.plainText,
+        selections: doc.selections.map((sel) => ({
+          ...sel,
+          name: nomeDaCitacao(doc.plainText.slice(sel.startPosition, sel.endPosition))
+        }))
+      },
+      areas: [],
+      noteGuids: doc.noteGuids
+    })
+  }
+
   return {
     project: {
       name: projectName,
       users: [],
       codes: qdpxCodes,
       groups: qdpxSets,
-      documents: qdpxDocuments,
+      documents: qdpxDocuments.filter((d) => !pdfIds.has(d.guid)),
+      pdfSources,
       notes: qdpxNotes,
       projectNoteGuids
     },
     warnings
+  }
+}
+
+/**
+ * Nome da citação como o ATLAS.ti dá: o começo do trecho, numa linha só. É
+ * por ele que os pedaços de uma citação que atravessa páginas se reconhecem
+ * na volta.
+ */
+function nomeDaCitacao(trecho: string): string {
+  const linha = trecho.replace(/\s+/g, ' ').trim()
+  return linha.length > 70 ? `${linha.slice(0, 69)}…` : linha
+}
+
+/**
+ * Um retângulo por página para cada citação de texto de um PDF, como o
+ * ATLAS.ti grava: o da primeira página tem o mesmo guid da seleção de texto,
+ * que é como ele sabe que os dois são a mesma citação. A nota fica só na
+ * seleção de texto, para não entrar duas vezes.
+ */
+export async function addPdfAreas(sources: QdpxPdfSource[], warnings: string[]): Promise<void> {
+  for (const src of sources) {
+    if (!src.data) {
+      warnings.push(`O PDF "${src.name}" saiu sem o arquivo original, só com o texto.`)
+      continue
+    }
+    const comCodigo = src.representation.selections.filter((s) => s.codeGuids.length > 0)
+    if (comCodigo.length === 0) continue
+    let paginas
+    try {
+      paginas = await extractPdfGeometry(src.data)
+    } catch {
+      warnings.push(`O PDF "${src.name}" saiu sem os retângulos das citações: o arquivo não pôde ser lido.`)
+      continue
+    }
+    for (const sel of comCodigo) {
+      areasDoTrecho(paginas, sel.startPosition, sel.endPosition).forEach((area, i) => {
+        src.areas.push({
+          guid: i === 0 ? sel.guid : uuid(),
+          name: sel.name ?? null,
+          ...area,
+          codeGuids: sel.codeGuids,
+          noteGuids: []
+        })
+      })
+    }
   }
 }
 
@@ -151,6 +217,7 @@ export async function exportQdpx(
   projectName: string
 ): Promise<ExportResult> {
   const { project, warnings } = buildProjectFromDb(projectName)
+  await addPdfAreas(project.pdfSources ?? [], warnings)
   const buffer = await serializeQdpx(project)
   await writeFile(outputPath, buffer)
   return { path: outputPath, warnings }
