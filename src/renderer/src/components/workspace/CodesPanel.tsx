@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import {
@@ -1081,14 +1082,39 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     <div className="relative flex h-full flex-col">
       <div className="border-b p-2">
         <div className="flex gap-1">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="min-w-0 flex-1"
-            onClick={() => setDialogState({ mode: 'create' })}
-          >
-            <Plus className="h-4 w-4" /> Novo código
-          </Button>
+          {/* Botão dividido: o clique cria código, que é o caso comum; a seta
+              abre as outras criações. */}
+          <div className="flex min-w-0 flex-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="min-w-0 flex-1 rounded-r-none"
+              onClick={() => setDialogState({ mode: 'create' })}
+            >
+              <Plus className="h-4 w-4" /> Novo código
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="rounded-l-none border-l border-background/60 px-1.5"
+                  title="Criar grupo ou categoria"
+                  aria-label="Criar grupo ou categoria"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setPrompt({ kind: 'newGroup' })}>
+                  <Layers className="h-4 w-4" /> Novo grupo
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setPrompt({ kind: 'newCategory' })}>
+                  <Tags className="h-4 w-4" /> Nova categoria
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           <SearchButton
             active={buscaAberta}
             title="Buscar código, categoria ou grupo"
