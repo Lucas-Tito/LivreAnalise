@@ -1,7 +1,8 @@
 import { readFile } from 'fs/promises'
 import { v4 as uuid } from 'uuid'
+import { eq } from 'drizzle-orm'
 import type { ImportReport, PageArea } from '@shared/types'
-import { getDb } from '../db'
+import { getDb, type ProjectDb } from '../db'
 import { createHash } from 'crypto'
 import {
   collectionMembers,
@@ -83,13 +84,17 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
         name: code.name,
         color: code.color ?? '#2563eb',
         description: code.description ?? null,
-        parentId
+        parentId,
+        isCategory: parentId == null && code.isCodable === false,
+        sortOrder: report.codes
       })
       .run()
     codeIdByGuid.set(code.guid, Number(res.lastInsertRowid))
     depthByGuid.set(code.guid, depth)
     report.codes += 1
   }
+  // Pais importados também precisam continuar categorias se perderem os filhos.
+  db.$client.exec('UPDATE codes SET is_category = 1 WHERE id IN (SELECT parent_id FROM codes WHERE parent_id IS NOT NULL)')
 
   for (const set of parsed.project.groups) {
     const res = db
@@ -200,6 +205,24 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
   // Notas: resolve targetGUID → nota; âncora inválida vira detached com o
   // texto original preservado, nunca falha o import.
   const noteBodyByGuid = new Map(parsed.project.notes.map((n) => [n.guid, n]))
+  const importedNoteGuids = new Set<string>()
+  const codeMemoGuids = new Set<string>()
+  for (const code of parsed.project.codes) {
+    const id = codeIdByGuid.get(code.guid)
+    if (id == null) continue
+    const refs = code.noteGuids ?? []
+    const memo = refs.map((guid) => noteBodyByGuid.get(guid)).find((note) => note?.plainText.trim())
+    for (const guid of refs) if (!noteBodyByGuid.has(guid)) report.skipped.push(`NoteRef de código sem Note: ${guid}`)
+    if (memo) {
+      db.update(codes).set({ memo: memo.plainText }).where(eq(codes.id, id)).run()
+      const generatedTitle = /^LivreAnalise(?:\s|$)/i.test(parsed.origin ?? '') &&
+        memo.name === 'Memo: ' + code.name
+      if (!memo.description && (!memo.name || generatedTitle)) codeMemoGuids.add(memo.guid)
+    }
+    if (refs.filter((guid) => noteBodyByGuid.has(guid)).length > 1) {
+      report.skipped.push(`Notas adicionais do código "${code.name}" foram preservadas como notas de projeto quando necessário.`)
+    }
+  }
   const insertNote = (
     guid: string,
     scope: 'project' | 'document' | 'excerpt',
@@ -228,7 +251,7 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
     }
     // O export rebaixa nota detached para NoteRef de documento guardando o
     // trecho original em Description: preserva como anchorText no roundtrip.
-    const anchorText = status === 'detached' || scope === 'document'
+    const anchorText = status === 'detached' || scope !== 'excerpt'
       ? (found.description ?? null)
       : null
     const res = db.insert(notes)
@@ -273,6 +296,7 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
   }
   // Notas em Notes sem nenhum NoteRef: preserva como nota de projeto + aviso.
   const referenced = new Set<string>([
+    ...codeMemoGuids,
     ...parsed.project.projectNoteGuids,
     ...docsNormalizados.flatMap((d) => d.noteGuids),
     ...docsNormalizados.flatMap((d) => d.selections.flatMap((s) => s.noteGuids)),

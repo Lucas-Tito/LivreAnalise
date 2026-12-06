@@ -1,3 +1,4 @@
+import { flushPendingMemos } from '@/lib/memoAutosave'
 import { create } from 'zustand'
 import type {
   Code,
@@ -80,6 +81,7 @@ interface AppState {
   updateCollection: (input: UpdateCollectionInput) => Promise<void>
   deleteCollection: (id: number) => Promise<void>
   addCollectionMember: (collectionId: number, codeId: number) => Promise<void>
+  addCollectionMembers: (collectionId: number, codeIds: number[]) => Promise<void>
   removeCollectionMember: (collectionId: number, codeId: number) => Promise<void>
 
   refreshCodings: () => Promise<void>
@@ -121,6 +123,8 @@ interface AppState {
   registerTextoAcoes: (acoes: AppState['textoAcoes']) => void
   podeSairDoTexto: () => Promise<boolean>
   responderSaidaDoTexto: (ok: boolean) => void
+  sairDoMemo: (() => Promise<boolean>) | null
+  registerSairDoMemo: (fn: (() => Promise<boolean>) | null) => void
 }
 
 async function refreshAfterHistory(
@@ -185,6 +189,12 @@ function resetNotesState(): Partial<AppState> {
     locateCodingId: null,
     editorNoteId: null
   }
+}
+
+async function finishMemo(state: AppState): Promise<boolean> {
+  if (state.sairDoMemo && !(await state.sairDoMemo())) return false
+  await flushPendingMemos()
+  return true
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -286,6 +296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   closeProject: async () => {
+    if (!(await finishMemo(get()))) return
     if (!(await get().podeSairDoTexto())) return
     await get().notesFlush?.()
     await window.api.project.close()
@@ -397,6 +408,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createGroup: async (input) => {
     const group = await window.api.codes.createGroup(input)
     await get().refreshCodes()
+    if (input.collectionId != null) await get().refreshCollections()
     await get().refreshHistory()
     return group
   },
@@ -405,6 +417,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   createGroupFrom: async (input) => {
     const group = await window.api.codes.createGroupFrom(input)
     await get().refreshCodes()
+    if (input.collectionId != null) await get().refreshCollections()
     await get().refreshHistory()
     return group
   },
@@ -475,6 +488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   restoreVersion: async (id) => {
+    if (!(await finishMemo(get()))) return
     if (!(await get().podeSairDoTexto())) return
     await get().notesFlush?.()
     const result = await window.api.versions.restore(id)
@@ -528,6 +542,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addCollectionMember: async (collectionId, codeId) => {
     await window.api.collections.addMember(collectionId, codeId)
+    await get().refreshCollections()
+    await get().refreshHistory()
+  },
+
+  addCollectionMembers: async (collectionId, codeIds) => {
+    await window.api.collections.addMembers(collectionId, codeIds)
     await get().refreshCollections()
     await get().refreshHistory()
   },
@@ -633,6 +653,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   registerNotesFlush: (fn) => set({ notesFlush: fn }),
+  sairDoMemo: null,
+  registerSairDoMemo: (fn) => set({ sairDoMemo: fn }),
 
   textoSujo: false,
   textoAcoes: null,

@@ -67,5 +67,5 @@ export async function deserializeQdpx(buffer: Buffer): Promise<ParsedQdpx> {
     if (entry) note.plainText = await entry.async('string')
   }
 
-  return { project, skipped }
+  return { project, skipped, origin }
 }
