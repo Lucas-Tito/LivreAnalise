@@ -36,7 +36,6 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import {
@@ -59,6 +58,7 @@ import { SimplePromptDialog } from './SimplePromptDialog'
 import { CollectionMembersDialog } from './CollectionMembersDialog'
 import { CategoryCodesDialog } from './CategoryCodesDialog'
 import { SearchButton, SearchField } from './SearchField'
+import { ContextActions, DropdownActions, type ItemAction } from './itemActions'
 import { randomColor } from '@/lib/utils'
 import { mensagemDeErro } from '@/lib/erros'
 import type { CodeWithCount, Collection } from '@shared/types'
@@ -900,6 +900,67 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
     const isNestTarget = isDropTarget && dropPos === 'inside'
     const isGroupTarget = isDropTarget && dropKind === 'group'
     const isSameSpot = isDropTarget && dropKind === 'same'
+    // Uma lista só para o `···` e para o botão direito (ver itemActions).
+    const actions: ItemAction[] = [
+      ...(!isCategory || node.code.usageCount > 0
+        ? [{ label: 'Ver trechos', icon: List, run: () => onViewCode(node.code) }]
+        : []),
+      {
+        label: 'Mover para categoria…',
+        icon: FolderInput,
+        run: () => {
+          if (!selected.has(node.code.id)) toggleSelect(node.code.id)
+          setMoveFilter('')
+          setMoveError(null)
+          setMoveOpen(true)
+        }
+      },
+      ...(canReceiveChild(node.code)
+        ? [{ label: 'Adicionar código dentro', icon: CornerDownRight, run: () => setDialogState({ mode: 'child', code: node.code }) }]
+        : []),
+      ...(isCategory
+        ? [{ label: 'Criar grupo com esta categoria', icon: Layers, run: () => setPrompt({ kind: 'collectionFromGroup', code: node.code }) }]
+        : []),
+      ...(!isCategory && node.code.parentId == null
+        ? [{
+            label: 'Criar categoria com este código',
+            icon: Tags,
+            run: () => setPrompt({ kind: 'groupFromCode', code: node.code, collectionId: collectionId ?? undefined })
+          }]
+        : []),
+      ...(node.code.parentId != null
+        ? [{ label: 'Remover da categoria', icon: CornerUpLeft, run: () => void doMove([node.code.id], null) }]
+        : []),
+      ...(collectionId != null
+        ? [{ label: 'Remover do grupo', icon: FolderMinus, run: () => removeFromCollection(collectionId, node.code.id) }]
+        : []),
+      // Categoria edita nome e Descrição; a cor é do código, que é o que
+      // recebe citação.
+      {
+        label: 'Editar',
+        icon: Pencil,
+        run: () =>
+          isCategory
+            ? setDescEdit({ kind: 'categoria', code: node.code })
+            : setDialogState({ mode: 'edit', code: node.code })
+      },
+      {
+        label: 'Excluir',
+        icon: Trash2,
+        destructive: true,
+        run: () => {
+          if (
+            confirm(
+              isCategory
+                ? `Excluir a categoria "${node.code.name}"? Os códigos dentro dela e as citações serão removidos.`
+                : `Excluir o código "${node.code.name}"? As citações dele serão removidas.`
+            )
+          ) {
+            deleteCode(node.code.id)
+          }
+        }
+      }
+    ]
     return (
       <li key={key}>
         <ContextMenu>
@@ -996,139 +1057,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {(!isCategory || node.code.usageCount > 0) && <DropdownMenuItem onClick={() => onViewCode(node.code)}>
-                    <List className="h-4 w-4" /> Ver trechos
-                  </DropdownMenuItem>}
-                  <DropdownMenuItem
-                    onClick={() => {
-                      if (!selected.has(node.code.id)) toggleSelect(node.code.id)
-                      setMoveFilter('')
-                      setMoveError(null)
-                      setMoveOpen(true)
-                    }}
-                  >
-                    <FolderInput className="h-4 w-4" /> Mover para categoria…
-                  </DropdownMenuItem>
-                  {canReceiveChild(node.code) && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setDialogState({ mode: 'child', code: node.code })
-                      }
-                    >
-                      <CornerDownRight className="h-4 w-4" /> Adicionar código
-                      dentro
-                    </DropdownMenuItem>
-                  )}
-                  {isCategory && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setPrompt({
-                          kind: 'collectionFromGroup',
-                          code: node.code
-                        })
-                      }
-                    >
-                      <Layers className="h-4 w-4" /> Criar grupo com esta categoria
-                    </DropdownMenuItem>
-                  )}
-                  {!isCategory && node.code.parentId == null && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        setPrompt({ kind: 'groupFromCode', code: node.code, collectionId: collectionId ?? undefined })
-                      }
-                    >
-                      <Tags className="h-4 w-4" /> Criar categoria com este código
-                    </DropdownMenuItem>
-                  )}
-                  {node.code.parentId != null && (
-                    <DropdownMenuItem
-                      onClick={() => void doMove([node.code.id], null)}
-                    >
-                      <CornerUpLeft className="h-4 w-4" /> Remover da categoria
-                    </DropdownMenuItem>
-                  )}
-                  {collectionId != null && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        removeFromCollection(collectionId, node.code.id)
-                      }
-                    >
-                      <FolderMinus className="h-4 w-4" /> Remover do grupo
-                    </DropdownMenuItem>
-                  )}
-                  {/* Categoria edita nome e Descrição; a cor é do código, que é
-                      o que recebe citação. */}
-                  <DropdownMenuItem
-                    onClick={() =>
-                      isCategory
-                        ? setDescEdit({ kind: 'categoria', code: node.code })
-                        : setDialogState({ mode: 'edit', code: node.code })
-                    }
-                  >
-                    <Pencil className="h-4 w-4" /> Editar
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          isCategory
-                            ? `Excluir a categoria "${node.code.name}"? Os códigos dentro dela e as citações serão removidos.`
-                            : `Excluir o código "${node.code.name}"? As citações dele serão removidas.`
-                        )
-                      ) {
-                        deleteCode(node.code.id)
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-4 w-4" /> Excluir
-                  </DropdownMenuItem>
+                  <DropdownActions actions={actions} />
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem
-              onClick={() => setDialogState({ mode: 'create' })}
-            >
-              <Plus className="h-4 w-4" /> Novo código
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => setPrompt({ kind: 'newCategory' })}>
-              <Tags className="h-4 w-4" /> Nova categoria
-            </ContextMenuItem>
-            {canReceiveChild(node.code) && (
-              <ContextMenuItem
-                onClick={() =>
-                  setDialogState({ mode: 'child', code: node.code })
-                }
-              >
-                <CornerDownRight className="h-4 w-4" /> Adicionar código dentro
-              </ContextMenuItem>
-            )}
-            {!isCategory && node.code.parentId == null ? (
-              <ContextMenuItem
-                onClick={() =>
-                  setPrompt({ kind: 'groupFromCode', code: node.code, collectionId: collectionId ?? undefined })
-                }
-              >
-                <Tags className="h-4 w-4" /> Criar categoria com este código
-              </ContextMenuItem>
-            ) : (
-              // O motivo vai no proprio item, nao num title: item desabilitado
-              // tem pointer-events-none, entao o tooltip nativo nunca dispara e
-              // a explicacao ficava invisivel. Texto que exige descobrir o hover
-              // e texto que a maioria nao le.
-              <ContextMenuItem disabled className="flex-col items-start gap-0.5">
-                <span className="flex items-center gap-2">
-                  <Tags className="h-4 w-4" /> Criar categoria com este código
-                </span>
-                <span className="pl-6 text-xs text-muted-foreground">
-                  {isCategory
-                    ? 'Este código já é uma categoria.'
-                    : 'Remova o código da categoria atual primeiro.'}
-                </span>
-              </ContextMenuItem>
-            )}
+            <ContextActions actions={actions} />
           </ContextMenuContent>
         </ContextMenu>
         {hasChildren && !isCollapsed && (
@@ -1231,6 +1166,20 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                 {tree.collections.map((node) => {
                   const key = `col-${node.collection.id}`
                   const isCollapsed = recolhido(key)
+                  const groupActions: ItemAction[] = [
+                    { label: 'Gerenciar códigos', icon: Users, run: () => setMembersCollection(node.collection) },
+                    { label: 'Editar', icon: Pencil, run: () => setDescEdit({ kind: 'grupo', collection: node.collection }) },
+                    {
+                      label: 'Excluir',
+                      icon: Trash2,
+                      destructive: true,
+                      run: () => {
+                        if (confirm(`Excluir o grupo "${node.collection.name}"? Os códigos permanecem.`)) {
+                          deleteCollection(node.collection.id)
+                        }
+                      }
+                    }
+                  ]
                   return (
                     <li key={key} data-code-collection={node.collection.id}>
                       <ContextMenu>
@@ -1263,39 +1212,13 @@ export function CodesPanel({ onViewCode }: Props): JSX.Element {
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() =>
-                                setMembersCollection(node.collection)
-                              }
-                            >
-                              <Users className="h-4 w-4" /> Gerenciar códigos
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() =>
-                                setDescEdit({ kind: 'grupo', collection: node.collection })
-                              }
-                            >
-                              <Pencil className="h-4 w-4" /> Editar
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onClick={() => {
-                                if (
-                                  confirm(
-                                    `Excluir o grupo "${node.collection.name}"? Os códigos permanecem.`
-                                  )
-                                ) {
-                                  deleteCollection(node.collection.id)
-                                }
-                              }}
-                            >
-                              <Trash2 className="h-4 w-4" /> Excluir
-                            </DropdownMenuItem>
+                            <DropdownActions actions={groupActions} />
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
                       </ContextMenuTrigger>
                       <ContextMenuContent>
+                        <ContextActions actions={groupActions} />
                       </ContextMenuContent>
                       </ContextMenu>
                       {!isCollapsed && (
