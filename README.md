@@ -83,6 +83,23 @@ e busca (`Ctrl+F`).
 Os PDFs são lidos com o [pdf.js](https://github.com/mozilla/pdf.js), da Mozilla, o mesmo
 leitor do Firefox.
 
+#### Pastas e características
+
+Código, categoria e grupo classificam trechos. Pastas e características classificam o
+documento inteiro.
+
+- **Pastas** organizam a lista de documentos, com subpastas. Crie pela seta ao lado de
+  **Importar documentos** ou pelo botão direito na lista; o documento muda de pasta pelo
+  menu dele, em **Mover para pasta…**. Excluir uma pasta não apaga documento: os dela
+  voltam para fora das pastas.
+- **Características** são perguntas feitas a todos os documentos, como Gênero, Idade,
+  Cidade ou Data da entrevista. Cada uma é texto, número, data ou lista de opções, e
+  cada documento tem no máximo um valor de cada. Crie em **Características dos
+  documentos** (a mesma seta) e preencha no menu do documento, em **Características…**.
+  Passar o mouse no nome do documento mostra os valores dele.
+
+Quem não usa pastas nem características vê a lista de documentos como sempre foi.
+
 ### Codificação
 
 Selecione um trecho do texto e aplique um código. As áreas codificadas aparecem
@@ -127,6 +144,15 @@ O mapeamento é direto nos dois sentidos:
 | documento PDF | `PDFSource` com o arquivo e a `Representation` em texto |
 | citação num PDF | `PlainTextSelection` na `Representation` + um `PDFSelection` por página |
 | citação por área num PDF | `PDFSelection` só, sem seleção de texto |
+| característica de documento | `Variable` + `VariableValue` na fonte |
+| pasta de documentos | `Set` + `MemberSource`, marcado na Descrição |
+
+O REFI-QDA não tem lista de opções nem pasta. A característica de lista sai como
+variável de texto, com as opções na última linha da Descrição ("Opções da lista: A | B"),
+e a pasta sai como grupo de documentos. Na importação também entram as variáveis de um
+`Case` (o valor vale para cada documento do caso) e o grupo de documentos que o ATLAS.ti
+usa como variável, chamado "variável: valor" ou "variável::valor", que vira uma
+característica de lista.
 
 A hierarquia de códigos para em dois níveis, igual ao ATLAS.ti, que também só oferece
 código dentro de código.
