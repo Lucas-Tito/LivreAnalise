@@ -1,5 +1,5 @@
 import { type JSX, useState } from 'react'
-import { BookText, ChevronDown, Download, History, Loader2, Redo2, Sparkles, StickyNote, Undo2 } from 'lucide-react'
+import { BookText, ChartColumn, ChevronDown, Download, History, Loader2, Redo2, Sparkles, StickyNote, Undo2 } from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { mensagemDeErro } from '@/lib/erros'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,12 @@ import {
 import { AiExportDialog } from './AiExportDialog'
 import { VersionsDialog } from './VersionsDialog'
 
-export function TopBar(): JSX.Element {
+interface Props {
+  vocabularioAberto: boolean
+  onVocabulario: () => void
+}
+
+export function TopBar({ vocabularioAberto, onVocabulario }: Props): JSX.Element {
   const project = useAppStore((s) => s.project)
   const closeProject = useAppStore((s) => s.closeProject)
   const notesPanelOpen = useAppStore((s) => s.notesPanelOpen)
@@ -79,6 +84,20 @@ export function TopBar(): JSX.Element {
             <Redo2 className="h-4 w-4" />
           </Button>
         </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onVocabulario}
+          title={
+            vocabularioAberto
+              ? 'Voltar aos documentos'
+              : 'Análises de vocabulário: frequência, expressões, árvore de palavras, nuvem'
+          }
+          className={vocabularioAberto ? 'bg-accent' : undefined}
+        >
+          <ChartColumn className="h-4 w-4" />
+          Vocabulário
+        </Button>
         <Button
           size="sm"
           variant="ghost"
