@@ -1,6 +1,6 @@
 import { XMLBuilder, XMLParser } from 'fast-xml-parser'
 import { v4 as uuid } from 'uuid'
-import { APP_ORIGIN, nowIso, QDPX_NAMESPACE } from './constants'
+import { APP_ORIGIN, FOLDER_SET_DESCRIPTION, nowIso, QDPX_NAMESPACE } from './constants'
 import type {
   ParsedQdpx,
   QdpxCode,
@@ -11,7 +11,12 @@ import type {
   QdpxSet,
   QdpxProject,
   QdpxSelection,
-  QdpxUser
+  QdpxUser,
+  QdpxCase,
+  QdpxDocumentSet,
+  QdpxVariable,
+  QdpxVariableType,
+  QdpxVariableValue
 } from './model'
 
 const ARRAY_ELEMENTS = new Set([
@@ -20,13 +25,61 @@ const ARRAY_ELEMENTS = new Set([
   'PlainTextSelection',
   'Set',
   'MemberCode',
+  'MemberSource',
   'Coding',
   'User',
   'Note',
   'NoteRef',
   'PDFSource',
-  'PDFSelection'
+  'PDFSelection',
+  'Variable',
+  'VariableValue',
+  'Case',
+  'SourceRef'
 ])
+
+// O elemento do valor depende do tipo da variável (VariableValueType do XSD).
+const VALUE_ELEMENT: Record<QdpxVariableType, string> = {
+  Text: 'TextValue',
+  Boolean: 'BooleanValue',
+  Integer: 'IntegerValue',
+  Float: 'FloatValue',
+  Date: 'DateValue',
+  DateTime: 'DateTimeValue'
+}
+
+const VARIABLE_TYPES = Object.keys(VALUE_ELEMENT) as QdpxVariableType[]
+
+function variableValueNodes(
+  values: QdpxVariableValue[] | undefined,
+  typeByGuid: Map<string, QdpxVariableType>
+): object {
+  const validos = (values ?? []).filter((v) => typeByGuid.has(v.variableGuid))
+  return validos.length > 0
+    ? {
+        VariableValue: validos.map((v) => ({
+          VariableRef: { '@_targetGUID': v.variableGuid },
+          [VALUE_ELEMENT[typeByGuid.get(v.variableGuid)!]]: v.value
+        }))
+      }
+    : {}
+}
+
+function parseVariableValues(node: any): QdpxVariableValue[] {
+  const valores: QdpxVariableValue[] = []
+  for (const vv of asArray<any>(node?.VariableValue)) {
+    const variableGuid = vv?.VariableRef?.['@_targetGUID']
+    if (!variableGuid) continue
+    for (const elemento of Object.values(VALUE_ELEMENT)) {
+      const bruto = vv[elemento]
+      if (bruto === undefined || bruto === null) continue
+      const value = typeof bruto === 'object' ? String(bruto['#text'] ?? '') : String(bruto)
+      if (value.trim()) valores.push({ variableGuid, value: value.trim() })
+      break
+    }
+  }
+  return valores
+}
 
 function codingNodes(codeGuids: string[]): object {
   return codeGuids.length > 0
@@ -56,8 +109,9 @@ function plainTextSelectionNode(sel: QdpxSelection): object {
   }
 }
 
-// Ordem do XSD no PDFSource: PDFSelection*, Representation?, Coding*, NoteRef*.
-function pdfSourceNode(src: QdpxPdfSource): object {
+// Ordem do XSD no PDFSource: PDFSelection*, Representation?, Coding*,
+// NoteRef*, VariableValue*.
+function pdfSourceNode(src: QdpxPdfSource, typeByGuid: Map<string, QdpxVariableType>): object {
   const rep = src.representation
   return {
     '@_guid': src.guid,
@@ -86,7 +140,8 @@ function pdfSourceNode(src: QdpxPdfSource): object {
         ? { PlainTextSelection: rep.selections.map(plainTextSelectionNode) }
         : {})
     },
-    ...noteRefNodes(src.noteGuids)
+    ...noteRefNodes(src.noteGuids),
+    ...variableValueNodes(src.variableValues, typeByGuid)
   }
 }
 
@@ -123,6 +178,26 @@ function buildCodeNodes(codes: QdpxCode[]): XmlCodeNode[] {
 }
 
 export function buildQde(project: QdpxProject): string {
+  const variables = project.variables ?? []
+  const typeByGuid = new Map(variables.map((v) => [v.guid, v.type]))
+  const sets = [
+    ...project.groups.map((g) => ({
+      '@_guid': g.guid,
+      '@_name': g.name,
+      ...(g.description ? { Description: g.description } : {}),
+      ...(g.memberCodeGuids.length > 0
+        ? { MemberCode: g.memberCodeGuids.map((guid) => ({ '@_targetGUID': guid })) }
+        : {})
+    })),
+    ...(project.documentSets ?? []).map((s) => ({
+      '@_guid': s.guid,
+      '@_name': s.name,
+      ...(s.description ? { Description: s.description } : {}),
+      ...(s.memberSourceGuids.length > 0
+        ? { MemberSource: s.memberSourceGuids.map((guid) => ({ '@_targetGUID': guid })) }
+        : {})
+    }))
+  ]
   const obj = {
     Project: {
       '@_xmlns': QDPX_NAMESPACE,
@@ -142,11 +217,24 @@ export function buildQde(project: QdpxProject): string {
             }
           }
         : {}),
+      // Ordem do XSD: Variables e Cases entre CodeBook e Sources.
+      ...(variables.length > 0
+        ? {
+            Variables: {
+              Variable: variables.map((v) => ({
+                '@_guid': v.guid,
+                '@_name': v.name,
+                '@_typeOfVariable': v.type,
+                ...(v.description ? { Description: v.description } : {})
+              }))
+            }
+          }
+        : {}),
       ...(project.documents.length > 0 || (project.pdfSources ?? []).length > 0
         ? {
             Sources: {
               ...((project.pdfSources ?? []).length > 0
-                ? { PDFSource: (project.pdfSources ?? []).map(pdfSourceNode) }
+                ? { PDFSource: (project.pdfSources ?? []).map((src) => pdfSourceNode(src, typeByGuid)) }
                 : {}),
               TextSource: project.documents.map((doc) => ({
                 '@_guid': doc.guid,
@@ -161,7 +249,8 @@ export function buildQde(project: QdpxProject): string {
                         '@_targetGUID': guid
                       }))
                     }
-                  : {})
+                  : {}),
+                ...variableValueNodes(doc.variableValues, typeByGuid)
               }))
             }
           }
@@ -179,24 +268,7 @@ export function buildQde(project: QdpxProject): string {
             }
           }
         : {}),
-      ...(project.groups.length > 0
-        ? {
-            Sets: {
-              Set: project.groups.map((g) => ({
-                '@_guid': g.guid,
-                '@_name': g.name,
-                ...(g.description ? { Description: g.description } : {}),
-                ...(g.memberCodeGuids.length > 0
-                  ? {
-                      MemberCode: g.memberCodeGuids.map((guid) => ({
-                        '@_targetGUID': guid
-                      }))
-                    }
-                  : {})
-              }))
-            }
-          }
-        : {}),
+      ...(sets.length > 0 ? { Sets: { Set: sets } } : {}),
       ...((project.projectNoteGuids ?? []).length > 0
         ? {
             NoteRef: (project.projectNoteGuids ?? []).map((guid) => ({
@@ -266,13 +338,41 @@ export function parseQde(xml: string): ParseResult {
     walkCodes(node, null)
   }
 
-  const groups: QdpxSet[] = asArray<any>(project.Sets?.Set).map((set) => ({
-    guid: set['@_guid'],
-    name: set['@_name'] ?? 'Grupo',
-    description: typeof set.Description === 'string' ? set.Description : null,
-    memberCodeGuids: asArray<any>(set.MemberCode)
+  // Set com documentos e sem código é grupo de documentos (pasta, ou variável
+  // de documento no ATLAS.ti), não grupo de códigos.
+  const groups: QdpxSet[] = []
+  const documentSets: QdpxDocumentSet[] = []
+  for (const set of asArray<any>(project.Sets?.Set)) {
+    const memberCodeGuids = asArray<any>(set.MemberCode)
       .map((m) => m['@_targetGUID'])
       .filter(Boolean)
+    const memberSourceGuids = asArray<any>(set.MemberSource)
+      .map((m) => m['@_targetGUID'])
+      .filter(Boolean)
+    const description = typeof set.Description === 'string' ? set.Description : null
+    if (memberCodeGuids.length === 0 && (memberSourceGuids.length > 0 || description === FOLDER_SET_DESCRIPTION)) {
+      documentSets.push({ guid: set['@_guid'], name: set['@_name'] ?? 'Grupo', description, memberSourceGuids })
+      continue
+    }
+    groups.push({ guid: set['@_guid'], name: set['@_name'] ?? 'Grupo', description, memberCodeGuids })
+  }
+
+  const variables: QdpxVariable[] = asArray<any>(project.Variables?.Variable)
+    .filter((v) => v?.['@_guid'])
+    .map((v) => ({
+      guid: v['@_guid'],
+      name: typeof v['@_name'] === 'string' && v['@_name'].trim() ? v['@_name'] : 'Variável',
+      type: VARIABLE_TYPES.includes(v['@_typeOfVariable']) ? v['@_typeOfVariable'] : 'Text',
+      description: typeof v.Description === 'string' ? v.Description : null
+    }))
+
+  const cases: QdpxCase[] = asArray<any>(project.Cases?.Case).map((c) => ({
+    guid: c['@_guid'],
+    name: typeof c['@_name'] === 'string' ? c['@_name'] : null,
+    sourceGuids: asArray<any>(c.SourceRef)
+      .map((r) => r['@_targetGUID'])
+      .filter(Boolean),
+    variableValues: parseVariableValues(c)
   }))
 
   const documents: QdpxDocument[] = asArray<any>(project.Sources?.TextSource).map(
@@ -304,7 +404,8 @@ export function parseQde(xml: string): ParseResult {
         selections,
         noteGuids: asArray<any>(source.NoteRef)
           .map((ref: any) => ref['@_targetGUID'])
-          .filter(Boolean)
+          .filter(Boolean),
+        variableValues: parseVariableValues(source)
       }
     }
   )
@@ -357,7 +458,8 @@ export function parseQde(xml: string): ParseResult {
       })),
       noteGuids: asArray<any>(source.NoteRef)
         .map((ref: any) => ref['@_targetGUID'])
-        .filter(Boolean)
+        .filter(Boolean),
+      variableValues: parseVariableValues(source)
     }
   })
 
@@ -393,7 +495,7 @@ export function parseQde(xml: string): ParseResult {
     .map((ref: any) => ref['@_targetGUID'])
     .filter(Boolean)
 
-  for (const key of ['Links', 'Cases', 'Variables', 'Graphs']) {
+  for (const key of ['Links', 'Graphs']) {
     if (project[key]) skipped.push(key)
   }
   for (const key of ['AudioSource', 'VideoSource', 'PictureSource']) {
@@ -401,7 +503,19 @@ export function parseQde(xml: string): ParseResult {
   }
 
   return {
-    project: { name: project['@_name'] ?? 'Projeto', users, codes, groups, documents, pdfSources, notes, projectNoteGuids },
+    project: {
+      name: project['@_name'] ?? 'Projeto',
+      users,
+      codes,
+      groups,
+      documents,
+      pdfSources,
+      notes,
+      projectNoteGuids,
+      variables,
+      cases,
+      documentSets
+    },
     skipped,
     sourcePaths
   }

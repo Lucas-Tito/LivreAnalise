@@ -21,14 +21,23 @@ import {
   listNotesByDocument,
   listProjectNotes
 } from '../db/repositories'
+import { listAttributeValues, listAttributes } from '../db/classification'
+import { describeDocumentAttributes } from '@shared/attributes'
 import { currentProjectName } from './project'
 import { SAVE_DIALOG_PROPERTIES } from './saveDialog'
+
+function caracteristicasPorDocumento(): (documentId: number) => Array<{ name: string; value: string }> {
+  const atributos = listAttributes()
+  const valores = listAttributeValues()
+  return (documentId) => describeDocumentAttributes(atributos, valores, documentId)
+}
 
 function documentosDoEscopo(
   scope: AiExportScope,
   documentId: number | null
 ): AiExportDocument[] {
   if (scope === 'structure') return []
+  const caracteristicas = caracteristicasPorDocumento()
 
   const registros =
     scope === 'document'
@@ -43,7 +52,8 @@ function documentosDoEscopo(
       id: d.id,
       name: d.name,
       plainText: d.plainText,
-      codings: listCodingsByDocument(d.id)
+      codings: listCodingsByDocument(d.id),
+      attributes: caracteristicas(d.id)
     }))
 }
 
@@ -95,7 +105,15 @@ export function registerAiExportHandlers(): void {
         includeQuotes: comTrechos,
         quoteDocuments: comTrechos ? documentosDoEscopo('full', null) : [],
         projectNotes: includeNotes ? listProjectNotes() : [],
-        notesByDocument
+        notesByDocument,
+        attributes: listAttributes(),
+        attributeDocuments:
+          scope === 'structure'
+            ? (() => {
+                const caracteristicas = caracteristicasPorDocumento()
+                return listDocuments().map((d) => ({ name: d.name, attributes: caracteristicas(d.id) }))
+              })()
+            : undefined
       })
 
       writeFileSync(result.filePath, conteudo, 'utf-8')

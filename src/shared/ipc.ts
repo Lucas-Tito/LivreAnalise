@@ -32,7 +32,14 @@ import type {
   UpdateCodingInput,
   UpdateCodeInput,
   UpdateCollectionInput,
-  UpdateNoteInput
+  UpdateNoteInput,
+  CreateAttributeInput,
+  DocumentAttribute,
+  DocumentAttributeValue,
+  DocumentFolder,
+  SetAttributeValueInput,
+  UpdateAttributeInput,
+  UpdateAttributeResult
 } from './types'
 
 export const IPC = {
@@ -75,6 +82,23 @@ export const IPC = {
     addMember: 'collections:addMember',
     addMembers: 'collections:addMembers',
     removeMember: 'collections:removeMember'
+  },
+  attributes: {
+    list: 'attributes:list',
+    create: 'attributes:create',
+    update: 'attributes:update',
+    delete: 'attributes:delete',
+    values: 'attributes:values',
+    setValues: 'attributes:setValues',
+    findDocuments: 'attributes:findDocuments'
+  },
+  folders: {
+    list: 'folders:list',
+    create: 'folders:create',
+    rename: 'folders:rename',
+    move: 'folders:move',
+    delete: 'folders:delete',
+    moveDocuments: 'folders:moveDocuments'
   },
   codings: {
     listByDocument: 'codings:listByDocument',
@@ -179,6 +203,25 @@ export interface Api {
     addMember: (collectionId: number, codeId: number) => Promise<void>
     addMembers: (collectionId: number, codeIds: number[]) => Promise<void>
     removeMember: (collectionId: number, codeId: number) => Promise<void>
+  }
+  /** Características de documento (Gênero, Idade...) e os valores de cada um. */
+  attributes: {
+    list: () => Promise<DocumentAttribute[]>
+    create: (input: CreateAttributeInput) => Promise<DocumentAttribute>
+    update: (input: UpdateAttributeInput) => Promise<UpdateAttributeResult>
+    delete: (id: number) => Promise<void>
+    values: () => Promise<DocumentAttributeValue[]>
+    setValues: (documentId: number, values: SetAttributeValueInput[]) => Promise<void>
+    findDocuments: (attributeId: number, value: string) => Promise<number[]>
+  }
+  folders: {
+    list: () => Promise<DocumentFolder[]>
+    create: (name: string, parentId: number | null) => Promise<DocumentFolder>
+    rename: (id: number, name: string) => Promise<void>
+    move: (id: number, parentId: number | null) => Promise<void>
+    /** Devolve quantos documentos saíram da pasta (voltam para a raiz). */
+    delete: (id: number) => Promise<number>
+    moveDocuments: (documentIds: number[], folderId: number | null) => Promise<void>
   }
   codings: {
     listByDocument: (documentId: number) => Promise<Coding[]>

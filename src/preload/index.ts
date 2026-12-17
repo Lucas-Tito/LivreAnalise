@@ -47,6 +47,26 @@ const api: Api = {
     removeMember: (collectionId, codeId) =>
       ipcRenderer.invoke(IPC.collections.removeMember, collectionId, codeId)
   },
+  attributes: {
+    list: () => ipcRenderer.invoke(IPC.attributes.list),
+    create: (input) => ipcRenderer.invoke(IPC.attributes.create, input),
+    update: (input) => ipcRenderer.invoke(IPC.attributes.update, input),
+    delete: (id) => ipcRenderer.invoke(IPC.attributes.delete, id),
+    values: () => ipcRenderer.invoke(IPC.attributes.values),
+    setValues: (documentId, values) =>
+      ipcRenderer.invoke(IPC.attributes.setValues, documentId, values),
+    findDocuments: (attributeId, value) =>
+      ipcRenderer.invoke(IPC.attributes.findDocuments, attributeId, value)
+  },
+  folders: {
+    list: () => ipcRenderer.invoke(IPC.folders.list),
+    create: (name, parentId) => ipcRenderer.invoke(IPC.folders.create, name, parentId),
+    rename: (id, name) => ipcRenderer.invoke(IPC.folders.rename, id, name),
+    move: (id, parentId) => ipcRenderer.invoke(IPC.folders.move, id, parentId),
+    delete: (id) => ipcRenderer.invoke(IPC.folders.delete, id),
+    moveDocuments: (documentIds, folderId) =>
+      ipcRenderer.invoke(IPC.folders.moveDocuments, documentIds, folderId)
+  },
   codings: {
     listByDocument: (documentId) =>
       ipcRenderer.invoke(IPC.codings.listByDocument, documentId),

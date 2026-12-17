@@ -1,7 +1,7 @@
 import { buildLibraryTree, type CodeNode } from './codeTree'
 import { computeSegments } from './segments'
 import { areaRef } from './pdfArea'
-import type { Code, Coding, Collection, CollectionMember, Note, PageArea } from './types'
+import type { AttributeType, Code, Coding, Collection, CollectionMember, Note, PageArea } from './types'
 
 export type AiExportScope = 'structure' | 'document' | 'full'
 
@@ -10,6 +10,16 @@ export interface AiExportDocument {
   name: string
   plainText: string
   codings: Coding[]
+  /** Características do documento já legíveis ("Gênero" / "Feminino"). */
+  attributes?: Array<{ name: string; value: string }>
+}
+
+/** Uma característica de documento, para a IA saber o que ela quer dizer. */
+export interface AiExportAttribute {
+  name: string
+  type: AttributeType
+  options: string[]
+  description: string | null
 }
 
 export interface AiExportInput {
@@ -31,6 +41,10 @@ export interface AiExportInput {
   quoteDocuments?: AiExportDocument[]
   projectNotes?: Note[]
   notesByDocument?: Map<number, Note[]> | Record<number, Note[]>
+  // Características de documento (Gênero, Idade...). No escopo estrutura, que
+  // não leva documento, os valores vêm em `attributeDocuments`.
+  attributes?: AiExportAttribute[]
+  attributeDocuments?: Array<{ name: string; attributes: Array<{ name: string; value: string }> }>
 }
 
 const AVISO =
@@ -129,10 +143,57 @@ export function buildDocumentSection(
     partes.push(unicos.length > 0 ? `«${trecho}» [${unicos.join(', ')}]` : trecho)
   }
 
-  const secao = `## Documento: ${documento.name}\n\n${partes.join('')}`
+  const caracteristicas = linhaDasCaracteristicas(documento.attributes)
+  const secao = `## Documento: ${documento.name}\n\n${caracteristicas ? `${caracteristicas}\n\n` : ''}${partes.join('')}`
   const areas = linhasDasAreas(documento.codings, nomePorId)
   if (areas.length === 0) return secao
   return `${secao}\n\n### Citações por área — ${documento.name}\n\n${areas.join('\n')}`
+}
+
+// "Características: Gênero: Feminino; Idade: 34", numa linha só e saneada:
+// o valor é digitado pela pessoa e pode imitar a estrutura do arquivo.
+function linhaDasCaracteristicas(
+  atributos: Array<{ name: string; value: string }> | undefined
+): string | null {
+  if (!atributos || atributos.length === 0) return null
+  const pares = atributos.map((a) => `${sanearLinha(a.name)}: ${sanearLinha(a.value)}`)
+  return `Características: ${pares.join('; ')}`
+}
+
+const TIPO_DA_CARACTERISTICA: Record<AttributeType, string> = {
+  text: 'texto',
+  number: 'número',
+  date: 'data',
+  list: 'lista'
+}
+
+/**
+ * O que cada característica de documento quer dizer e, no escopo estrutura
+ * (que não leva os documentos), o valor dela em cada documento.
+ */
+export function buildAttributesSection(
+  atributos: AiExportAttribute[],
+  documentos: Array<{ name: string; attributes: Array<{ name: string; value: string }> }> | null
+): string {
+  const linhas = ['## Características dos documentos', '']
+  linhas.push('_Classificam o documento inteiro (quem foi entrevistado, quando), não um trecho._', '')
+  for (const a of atributos) {
+    const tipo =
+      a.type === 'list' && a.options.length > 0
+        ? `lista: ${a.options.map(sanearLinha).join(', ')}`
+        : TIPO_DA_CARACTERISTICA[a.type]
+    linhas.push(`- ${sanearLinha(a.name)} (${tipo})`)
+    const descricao = linhaDaDescricao(a.description)
+    if (descricao) linhas.push(`  ${descricao}`)
+  }
+  if (documentos) {
+    linhas.push('', '### Valores por documento', '')
+    for (const d of documentos) {
+      const linha = linhaDasCaracteristicas(d.attributes)
+      linhas.push(`- ${sanearLinha(d.name)} — ${linha ? linha.replace(/^Características: /, '') : '(sem valores)'}`)
+    }
+  }
+  return linhas.join('\n')
 }
 
 // Área de um PDF (figura, tabela, página digitalizada): não tem lugar no fluxo
@@ -322,6 +383,16 @@ export function buildAiExport(input: AiExportInput): string {
     )
   )
 
+  if ((input.attributes ?? []).length > 0) {
+    blocos.push(
+      '',
+      buildAttributesSection(
+        input.attributes ?? [],
+        input.scope === 'structure' ? input.attributeDocuments ?? [] : null
+      )
+    )
+  }
+
   if (input.includeQuotes && input.scope === 'structure') {
     blocos.push(
       '',
@@ -412,10 +483,17 @@ Três regras do modelo que o esquema não deixa óbvias:
    Exceção: num PDF, a citação por área (figura, tabela, página digitalizada)
    tem a coluna area preenchida, um JSON com page (do zero) e x1, y1, x2, y2 em
    pontos do PDF; ela não tem texto, e start_pos = end_pos.
+4. "Característica" classifica o documento inteiro (Gênero, Idade): a pergunta
+   fica em document_attributes (type: text, number, date ou list; options é um
+   JSON com as opções da lista) e o valor em document_attribute_values, um por
+   documento e característica. Número usa ponto decimal e data é AAAA-MM-DD.
+   A pasta do documento é documents.folder_id -> document_folders(parent_id).
 
-Tabelas: project_meta, documents(plain_text), codes(parent_id), code_groups,
+Tabelas: project_meta, documents(plain_text, folder_id), codes(parent_id), code_groups,
 code_group_members(group_id, code_id), codings(document_id, code_id, start_pos, end_pos, area),
-notes(scope, document_id, start_pos, end_pos, anchor_status, area)
+notes(scope, document_id, start_pos, end_pos, anchor_status, area),
+document_attributes(name, type, options), document_attribute_values(document_id, attribute_id, value),
+document_folders(name, parent_id)
 
 Consultas de exemplo:
 
@@ -438,6 +516,12 @@ JOIN code_group_members m ON m.group_id = gr.id
 JOIN codes pai ON pai.id = m.code_id
 LEFT JOIN codes f ON f.parent_id = pai.id
 ORDER BY gr.name, pai.name, f.name;
+
+-- documentos com uma característica (ex.: Gênero = Feminino)
+SELECT d.name FROM documents d
+JOIN document_attribute_values v ON v.document_id = d.id
+JOIN document_attributes a ON a.id = v.attribute_id
+WHERE a.name = 'Gênero' AND v.value = 'Feminino';
 
 -- códigos que aparecem no mesmo trecho (co-ocorrência)
 SELECT a.name, b.name, COUNT(*) AS juntos

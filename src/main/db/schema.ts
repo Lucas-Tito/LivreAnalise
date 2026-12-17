@@ -32,8 +32,45 @@ export const documents = sqliteTable('documents', {
   charCount: integer('char_count').notNull().default(0),
   importedAt: text('imported_at')
     .notNull()
-    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`)
+    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),
+  // A referência a document_folders fica no DDL (ON DELETE SET NULL); aqui
+  // ela formaria um ciclo de tipos entre as duas tabelas.
+  folderId: integer('folder_id')
 })
+
+export const documentFolders = sqliteTable('document_folders', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  guid: text('guid').notNull().unique(),
+  name: text('name').notNull(),
+  parentId: integer('parent_id'),
+  sortOrder: integer('sort_order').notNull().default(0)
+})
+
+export const documentAttributes = sqliteTable('document_attributes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  guid: text('guid').notNull().unique(),
+  name: text('name').notNull(),
+  type: text('type').notNull().default('text'),
+  options: text('options', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  description: text('description'),
+  sortOrder: integer('sort_order').notNull().default(0)
+})
+
+export const documentAttributeValues = sqliteTable(
+  'document_attribute_values',
+  {
+    documentId: integer('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    attributeId: integer('attribute_id')
+      .notNull()
+      .references(() => documentAttributes.id, { onDelete: 'cascade' }),
+    value: text('value').notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.documentId, table.attributeId] })
+  })
+)
 
 export const documentFiles = sqliteTable('document_files', {
   documentId: integer('document_id')

@@ -37,12 +37,13 @@ import {
   collections,
   codes,
   codings,
+  documentAttributeValues,
   documentFiles,
   documents,
   notes
 } from './schema'
 
-function touchProject(): void {
+export function touchProject(): void {
   const db = getDb()
   db.run(
     sql`UPDATE project_meta SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1`
@@ -82,7 +83,8 @@ export function listDocuments(): DocumentRecord[] {
       originalFormat: documents.originalFormat,
       sourceFilename: documents.sourceFilename,
       charCount: documents.charCount,
-      importedAt: documents.importedAt
+      importedAt: documents.importedAt,
+      folderId: documents.folderId
     })
     .from(documents)
     .orderBy(asc(documents.name))
@@ -379,6 +381,12 @@ export function deleteDocument(id: number): void {
   // O arquivo sai junto por cascata; sem guardá-lo, desfazer a exclusão
   // traria de volta um PDF sem página nenhuma para mostrar.
   const snapshotFile = db.select().from(documentFiles).where(eq(documentFiles.documentId, id)).get()
+  // As características do documento também saem por cascata.
+  const snapshotValues = db
+    .select()
+    .from(documentAttributeValues)
+    .where(eq(documentAttributeValues.documentId, id))
+    .all()
   db.delete(documents).where(eq(documents.id, id)).run()
   touchProject()
   if (!snapshot) return
@@ -392,6 +400,7 @@ export function deleteDocument(id: number): void {
         if (snapshotFile) tx.insert(documentFiles).values(snapshotFile).onConflictDoNothing().run()
         for (const r of snapshotCodings) tx.insert(codings).values(r).onConflictDoNothing().run()
         for (const r of snapshotNotes) tx.insert(notes).values(r).onConflictDoNothing().run()
+        for (const r of snapshotValues) tx.insert(documentAttributeValues).values(r).onConflictDoNothing().run()
       })
       touchProject()
     },

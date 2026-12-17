@@ -244,6 +244,36 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     ])
   })
 
+  it('projeto da versão 5 ganha características e pastas, com a pasta presa ao documento', async () => {
+    const path = join(tempDir, 'v5.liva')
+    const raw = new Database!(path)
+    povoarLegado(raw)
+    raw.pragma('user_version = 5')
+    raw.close()
+
+    db.openDatabase(path)
+
+    const r = db.getRaw()
+    expect(migrate.getSchemaVersion(r)).toBe(migrate.CURRENT_SCHEMA_VERSION)
+    const colunas = (r.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(colunas).toContain('folder_id')
+    // a coluna vem com a referência: apagar a pasta solta o documento
+    const fks = r.prepare('PRAGMA foreign_key_list(documents)').all() as Array<{ table: string; on_delete: string }>
+    expect(fks).toContainEqual(expect.objectContaining({ table: 'document_folders', on_delete: 'SET NULL' }))
+
+    const cls = await import('../src/main/db/classification')
+    const doc = repos.listDocuments()[0]
+    expect(doc.folderId).toBeNull()
+    const pasta = cls.createFolder({ name: 'Entrevistas' })
+    cls.moveDocumentsToFolder([doc.id], pasta.id)
+    const idade = cls.createAttribute({ name: 'Idade', type: 'number' })
+    cls.setDocumentAttributeValues(doc.id, [{ attributeId: idade.id, value: '30' }])
+    expect(repos.listDocuments()[0].folderId).toBe(pasta.id)
+    r.prepare('DELETE FROM document_folders').run()
+    expect(repos.listDocuments()[0].folderId).toBeNull()
+    expect(cls.findDocumentsByAttribute(idade.id, '30')).toEqual([doc.id])
+  })
+
   it('migra um projeto legado completo sem perder código, citação nem coleção', () => {
     const path = join(tempDir, 'completo.liva')
     const raw = new Database!(path)
@@ -368,6 +398,15 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
   it('projeto antigo atualizado fica com a mesma estrutura de um projeto novo', () => {
     db.openDatabase(':memory:')
     const novo = estrutura(db.getRaw())
+    // As referências das tabelas da classificação de documento: o legado de
+    // teste não tem as de codes, mas as da v6 precisam sair iguais.
+    const referencias = (r: InstanceType<NonNullable<typeof Database>>): unknown =>
+      ['documents', 'document_folders', 'document_attribute_values'].map((t) =>
+        (r.prepare(`PRAGMA foreign_key_list(${t})`).all() as Array<Record<string, unknown>>)
+          .map(({ table, from, to, on_delete }) => ({ table, from, to, on_delete }))
+          .sort((a, b) => String(a.from).localeCompare(String(b.from)))
+      )
+    const refsNovo = referencias(db.getRaw())
     db.closeDatabase()
 
     const path = join(tempDir, 'antigo.liva')
@@ -377,6 +416,7 @@ describe.skipIf(!nativeOk)('migrações do schema', () => {
     db.openDatabase(path)
 
     expect(estrutura(db.getRaw())).toEqual(novo)
+    expect(referencias(db.getRaw())).toEqual(refsNovo)
   })
 
   it('rodar todas as migrações e a conferência de novo não muda nada', () => {

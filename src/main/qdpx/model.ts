@@ -30,6 +30,37 @@ export interface QdpxDocument {
   file?: Uint8Array
   /** Citações por área de um PDF, já com o texto que cada retângulo cobre. */
   areas?: QdpxAreaQuote[]
+  /** Valores das características do documento (VariableValue do TextSource). */
+  variableValues?: QdpxVariableValue[]
+}
+
+/** Tipos do REFI-QDA (typeOfVariable). */
+export type QdpxVariableType = 'Text' | 'Boolean' | 'Integer' | 'Float' | 'Date' | 'DateTime'
+
+/** Característica de documento: o Variable do REFI-QDA. */
+export interface QdpxVariable {
+  guid: string
+  name: string
+  type: QdpxVariableType
+  description?: string | null
+}
+
+/** O valor já como texto: o elemento (TextValue, DateValue...) sai do tipo. */
+export interface QdpxVariableValue {
+  variableGuid: string
+  value: string
+}
+
+/**
+ * Case do REFI-QDA: um sujeito (a pessoa entrevistada) que agrupa fontes e tem
+ * variáveis. Aqui ele só é lido: os valores dele valem para cada documento
+ * que ele referencia.
+ */
+export interface QdpxCase {
+  guid: string
+  name: string | null
+  sourceGuids: string[]
+  variableValues: QdpxVariableValue[]
 }
 
 export interface QdpxAreaQuote {
@@ -76,6 +107,7 @@ export interface QdpxPdfSource {
   }
   areas: QdpxPdfArea[]
   noteGuids: string[]
+  variableValues?: QdpxVariableValue[]
 }
 
 export interface QdpxNote {
@@ -90,6 +122,19 @@ export interface QdpxSet {
   name: string
   description?: string | null
   memberCodeGuids: string[]
+}
+
+/**
+ * Set de documentos (MemberSource, sem MemberCode): o "grupo de documentos"
+ * do ATLAS.ti. É por ele que o ATLAS.ti grava variável de documento, como um
+ * grupo chamado "gênero: feminino" (exemplo do anexo A da especificação
+ * REFI-QDA 1.5). O LivreAnalise grava assim as pastas, marcadas na Descrição.
+ */
+export interface QdpxDocumentSet {
+  guid: string
+  name: string
+  description?: string | null
+  memberSourceGuids: string[]
 }
 
 export interface QdpxUser {
@@ -107,6 +152,9 @@ export interface QdpxProject {
   pdfSources?: QdpxPdfSource[]
   notes: QdpxNote[]
   projectNoteGuids: string[]
+  variables?: QdpxVariable[]
+  cases?: QdpxCase[]
+  documentSets?: QdpxDocumentSet[]
 }
 
 export interface ParsedQdpx {
