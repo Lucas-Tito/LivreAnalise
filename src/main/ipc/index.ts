@@ -7,6 +7,7 @@ import { registerDocumentHandlers } from './documents'
 import { registerCollectionHandlers } from './collections'
 import { registerProjectHandlers } from './project'
 import { registerAiExportHandlers } from './aiExport'
+import { registerAnalysisHandlers } from './analysis'
 import { registerQdpxHandlers } from './qdpx'
 import { registerTranscriptionHandlers } from './transcription'
 
@@ -19,6 +20,7 @@ export function registerIpcHandlers(): void {
   registerNoteHandlers()
   registerQdpxHandlers()
   registerAiExportHandlers()
+  registerAnalysisHandlers()
   registerTranscriptionHandlers()
   registerHistoryHandlers()
   registerVersionHandlers()

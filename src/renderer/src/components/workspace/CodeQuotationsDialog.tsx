@@ -11,8 +11,8 @@ import { useAppStore } from '@/stores/appStore'
 import { cn } from '@/lib/utils'
 import { casaBusca } from '@shared/busca'
 import { SearchButton, SearchField } from './SearchField'
+import { QuoteCard } from './QuoteCard'
 import type { CodeWithCount, CodingWithCode } from '@shared/types'
-import { areaLabel } from '@shared/pdfArea'
 
 interface Props {
   code: CodeWithCount | null
@@ -244,24 +244,16 @@ export function CodeQuotationsDialog({ code: requestedCode, onOpenChange }: Prop
             </p>
           ) : (
             visiveis.map((q, i) => (
-              <button
+              <QuoteCard
                 key={q.id}
                 data-indice={i}
-                title="Localizar no texto"
+                quote={q}
+                documentName={docName(q.documentId)}
+                active={i === indice}
                 onClick={() => void abrir(q)}
                 onFocus={() => setAtual(i)}
                 onMouseEnter={() => setAtual(i)}
-                className={cn(
-                  'block w-full rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent',
-                  i === indice && 'border-primary/60 bg-accent/60'
-                )}
-              >
-                <div className="mb-1 text-xs font-medium text-muted-foreground">
-                  {docName(q.documentId)} ·{' '}
-                  {q.area ? areaLabel(q.area) : `${q.startPos}-${q.endPos}`}
-                </div>
-                {q.text && <div className="line-clamp-3">{q.text}</div>}
-              </button>
+              />
             ))
           )}
         </div>

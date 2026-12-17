@@ -79,6 +79,7 @@ export const IPC = {
   codings: {
     listByDocument: 'codings:listByDocument',
     listByCode: 'codings:listByCode',
+    listAll: 'codings:listAll',
     create: 'codings:create',
     update: 'codings:update',
     delete: 'codings:delete'
@@ -107,6 +108,9 @@ export const IPC = {
   },
   qdpx: {
     export: 'qdpx:export'
+  },
+  analysis: {
+    saveCsv: 'analysis:saveCsv'
   },
   history: {
     state: 'history:state',
@@ -183,6 +187,8 @@ export interface Api {
   codings: {
     listByDocument: (documentId: number) => Promise<Coding[]>
     listByCode: (codeId: number) => Promise<CodingWithCode[]>
+    /** Todas as citações do projeto, com o texto do trecho. */
+    listAll: () => Promise<CodingWithCode[]>
     create: (input: CreateCodingInput) => Promise<Coding>
     update: (input: UpdateCodingInput) => Promise<Coding>
     delete: (id: number) => Promise<void>
@@ -216,6 +222,10 @@ export interface Api {
   }
   qdpx: {
     export: () => Promise<ExportResult | null>
+  }
+  analysis: {
+    /** Pergunta onde salvar e grava o CSV; devolve o caminho, ou null se cancelou. */
+    saveCsv: (defaultName: string, content: string) => Promise<string | null>
   }
   view: {
     notifyFont: (font: string) => void
