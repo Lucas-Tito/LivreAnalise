@@ -9,6 +9,7 @@ import { registerProjectHandlers } from './project'
 import { registerAiExportHandlers } from './aiExport'
 import { registerQdpxHandlers } from './qdpx'
 import { registerTranscriptionHandlers } from './transcription'
+import { registerVocabularioHandlers } from './vocabulario'
 
 export function registerIpcHandlers(): void {
   registerProjectHandlers()
@@ -20,6 +21,7 @@ export function registerIpcHandlers(): void {
   registerQdpxHandlers()
   registerAiExportHandlers()
   registerTranscriptionHandlers()
+  registerVocabularioHandlers()
   registerHistoryHandlers()
   registerVersionHandlers()
 }
