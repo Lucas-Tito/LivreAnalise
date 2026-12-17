@@ -111,6 +111,25 @@ Cada código mostra quantas vezes foi usado, e dá para listar todos os trechos 
 código. A tela inicial exibe as métricas de cada projeto recente (documentos, códigos,
 citações).
 
+### Comparação entre codificadores
+
+Para dupla codificação: cada pesquisador codifica sozinho a própria cópia do projeto, e
+o botão de comparar na barra de cima lê o arquivo do colega (`.liva` ou `.qdpx`) sem
+alterá-lo. O painel mostra:
+
+- **concordância e kappa de Cohen**, no total e por código, medidos por caractere: para
+  cada código, cada caractere conta como marcado ou não por cada um. O total soma as
+  tabelas de todos os códigos usados;
+- **as divergências trecho a trecho**: o que só um dos dois marcou e o que os dois
+  marcaram com extensões diferentes, com o texto e quem marcou. Clicar leva ao trecho
+  no documento, e a lista se refaz conforme você ajusta as suas citações.
+
+Documentos e códigos são reconhecidos nos dois lados pelo identificador interno, então
+as duas cópias precisam ter saído do mesmo projeto. O que só existe de um lado aparece
+como sem par, e documento cujo texto foi editado por um dos dois fica de fora, com
+aviso. Citação por área num PDF ainda não entra na comparação: o painel diz quantas
+foram ignoradas.
+
 ### Importação e exportação REFI-QDA (`.qdpx`)
 
 Interopera com o ATLAS.ti pelo formato aberto REFI-QDA. Abrir um `.qdpx` (pelo "Abrir projeto") cria um
