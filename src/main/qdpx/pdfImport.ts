@@ -45,7 +45,8 @@ export function comoTexto(src: QdpxPdfSource): QdpxDocument {
     name: semExtensao(src.name),
     plainText: src.representation.plainText,
     selections: src.representation.selections,
-    noteGuids: [...src.noteGuids, ...src.areas.flatMap((a) => a.noteGuids)]
+    noteGuids: [...src.noteGuids, ...src.areas.flatMap((a) => a.noteGuids)],
+    variableValues: src.variableValues
   }
 }
 
@@ -134,7 +135,8 @@ export async function preparePdfSources(parsed: ParsedQdpx): Promise<void> {
       noteGuids: [...src.noteGuids, ...notasResgatadas],
       format: 'pdf',
       file: src.data,
-      areas
+      areas,
+      variableValues: src.variableValues
     })
     if (perdidas > 0) {
       parsed.skipped.push(

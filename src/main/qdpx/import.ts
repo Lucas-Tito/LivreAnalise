@@ -17,6 +17,7 @@ import { deserializeQdpx } from './serialize'
 import type { ParsedQdpx, QdpxDocument } from './model'
 import { comoTexto, preparePdfSources } from './pdfImport'
 import { mapearPosicoesNormalizadas } from './pdfSelections'
+import { importClassification } from './classification'
 
 /**
  * O texto como o app guarda (sem BOM, quebras de linha \n) e as posições das
@@ -200,6 +201,17 @@ export function importProjectIntoDb(parsed: ParsedQdpx): ImportReport {
     }
     docGuidToId.set(doc.guid, documentId)
   }
+
+  importClassification(
+    {
+      variables: parsed.project.variables ?? [],
+      cases: parsed.project.cases ?? [],
+      documentSets: parsed.project.documentSets ?? [],
+      documents: docsNormalizados
+    },
+    docGuidToId,
+    report
+  )
 
   // Notas: resolve targetGUID → nota; âncora inválida vira detached com o
   // texto original preservado, nunca falha o import.

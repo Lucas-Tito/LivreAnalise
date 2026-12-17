@@ -25,6 +25,7 @@ import type {
   QdpxSelection
 } from './model'
 import { serializeQdpx } from './serialize'
+import { buildClassificationExport } from './classification'
 
 export function buildProjectFromDb(projectName: string): {
   project: QdpxProject
@@ -199,6 +200,10 @@ export function buildProjectFromDb(projectName: string): {
     })
   }
 
+  const classificacao = buildClassificationExport()
+  for (const doc of qdpxDocuments) doc.variableValues = classificacao.valuesByDocumentGuid.get(doc.guid)
+  for (const src of pdfSources) src.variableValues = classificacao.valuesByDocumentGuid.get(src.guid)
+
   return {
     project: {
       name: projectName,
@@ -208,7 +213,9 @@ export function buildProjectFromDb(projectName: string): {
       documents: qdpxDocuments.filter((d) => !pdfIds.has(d.guid)),
       pdfSources,
       notes: qdpxNotes,
-      projectNoteGuids
+      projectNoteGuids,
+      variables: classificacao.variables,
+      documentSets: classificacao.documentSets
     },
     warnings
   }
