@@ -90,6 +90,12 @@ interface AppState {
   removeCoding: (id: number) => Promise<void>
   setLastUsedCode: (id: number) => void
 
+  // Tela de análises: ocupa o lugar do documento. Abrir pede antes para sair
+  // do texto (a edição não salva some quando o leitor sai da tela); escolher
+  // um documento ou localizar uma citação fecha.
+  analysisOpen: boolean
+  toggleAnalysis: () => Promise<void>
+
   notesPanelOpen: boolean
   toggleNotesPanel: () => void
   documentNotes: Note[]
@@ -200,6 +206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastUsedCodeId: null,
   busy: false,
   notesPanelOpen: false,
+  analysisOpen: false,
   documentNotes: [],
   projectNotes: [],
   navigateNoteId: null,
@@ -247,7 +254,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
-      ...resetNotesState()
+      ...resetNotesState(),
+      analysisOpen: false
     })
     await loadProjectData(set)
     await get().loadRecents()
@@ -267,7 +275,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
-      ...resetNotesState()
+      ...resetNotesState(),
+      analysisOpen: false
     })
     await loadProjectData(set)
     await get().loadRecents()
@@ -281,7 +290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const result = await window.api.project.openPath(path)
     if (!result) return
     await get().notesFlush?.()
-    set({ project: result.meta, currentDocument: null, codings: [], ...resetNotesState() })
+    set({ project: result.meta, currentDocument: null, codings: [], analysisOpen: false, ...resetNotesState() })
     await loadProjectData(set)
     await get().loadRecents()
   },
@@ -298,7 +307,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       collections: [],
       collectionMembers: [],
       codings: [],
-      ...resetNotesState()
+      ...resetNotesState(),
+      analysisOpen: false
     })
     await get().loadRecents()
   },
@@ -335,7 +345,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     ])
     // Publica tudo junto: medir o texto novo com as citações do documento
     // anterior pode criar colunas extras e deixar a faixa de códigos enorme.
-    set({ currentDocument: doc, codings, documentNotes, navigateNoteId: null, editorNoteId: null })
+    // Escolher um documento é sair das análises: a tela delas ocupa o lugar dele.
+    set({ currentDocument: doc, codings, documentNotes, navigateNoteId: null, editorNoteId: null, analysisOpen: false })
     return true
   },
 
@@ -495,7 +506,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       navigateNoteId: null,
       editorNoteId: null,
       locateCodingId: null,
-      versions: []
+      versions: [],
+      analysisOpen: false
     })
     await loadProjectData(set)
     await get().refreshVersions()
@@ -581,6 +593,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setLastUsedCode: (id) => set({ lastUsedCodeId: id }),
 
+  toggleAnalysis: async () => {
+    if (get().analysisOpen) {
+      set({ analysisOpen: false })
+      return
+    }
+    if (!(await get().podeSairDoTexto())) return
+    set({ analysisOpen: true })
+  },
+
   toggleNotesPanel: () => set({ notesPanelOpen: !get().notesPanelOpen }),
 
   navigateToNote: (id) => set({ navigateNoteId: id, notesPanelOpen: true }),
@@ -598,7 +619,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // sem isto o clique nao rolava, nao piscava e nao dizia nada
       if (!(await get().selectDocument(coding.documentId))) return false
     }
-    set((s) => ({ locateCodingId: coding.id, locateSeq: s.locateSeq + 1 }))
+    set((s) => ({ locateCodingId: coding.id, locateSeq: s.locateSeq + 1, analysisOpen: false }))
     return true
   },
 

@@ -1064,7 +1064,10 @@ export function listCodingsByDocument(documentId: number): Coding[] {
     .all() as Coding[]
 }
 
-export function listCodingsByCode(codeId: number): CodingWithCode[] {
+// Citações com o nome e a cor do código e o texto do trecho. Sem `codeId`,
+// todas as do projeto: é o que as tabelas de análise usam para contar e para
+// listar as citações de uma célula.
+function selectCodingsWithText(codeId: number | null): CodingWithCode[] {
   const db = getDb()
   const rows = db
     .select({
@@ -1086,10 +1089,18 @@ export function listCodingsByCode(codeId: number): CodingWithCode[] {
     .from(codings)
     .innerJoin(codes, eq(codings.codeId, codes.id))
     .innerJoin(documents, eq(codings.documentId, documents.id))
-    .where(eq(codings.codeId, codeId))
+    .where(codeId == null ? undefined : eq(codings.codeId, codeId))
     .orderBy(asc(codings.documentId), asc(codings.startPos))
     .all()
   return rows as CodingWithCode[]
+}
+
+export function listCodingsByCode(codeId: number): CodingWithCode[] {
+  return selectCodingsWithText(codeId)
+}
+
+export function listAllCodingsWithText(): CodingWithCode[] {
+  return selectCodingsWithText(null)
 }
 
 function getCoding(id: number): Coding {

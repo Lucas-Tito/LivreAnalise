@@ -51,6 +51,7 @@ const api: Api = {
     listByDocument: (documentId) =>
       ipcRenderer.invoke(IPC.codings.listByDocument, documentId),
     listByCode: (codeId) => ipcRenderer.invoke(IPC.codings.listByCode, codeId),
+    listAll: () => ipcRenderer.invoke(IPC.codings.listAll),
     create: (input) => ipcRenderer.invoke(IPC.codings.create, input),
     update: (input) => ipcRenderer.invoke(IPC.codings.update, input),
     delete: (id) => ipcRenderer.invoke(IPC.codings.delete, id)
@@ -89,6 +90,10 @@ const api: Api = {
   },
   qdpx: {
     export: () => ipcRenderer.invoke(IPC.qdpx.export)
+  },
+  analysis: {
+    saveCsv: (defaultName, content) =>
+      ipcRenderer.invoke(IPC.analysis.saveCsv, defaultName, content)
   },
   history: {
     state: () => ipcRenderer.invoke(IPC.history.state),

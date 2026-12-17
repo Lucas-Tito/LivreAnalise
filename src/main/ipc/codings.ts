@@ -5,6 +5,7 @@ import {
   createCoding,
   updateCoding,
   deleteCoding,
+  listAllCodingsWithText,
   listCodingsByCode,
   listCodingsByDocument
 } from '../db/repositories'
@@ -16,6 +17,7 @@ export function registerCodingHandlers(): void {
   ipcMain.handle(IPC.codings.listByCode, async (_e, codeId: number) =>
     listCodingsByCode(codeId)
   )
+  ipcMain.handle(IPC.codings.listAll, async () => listAllCodingsWithText())
   ipcMain.handle(IPC.codings.create, async (_e, input: CreateCodingInput) =>
     createCoding(input)
   )

@@ -111,6 +111,23 @@ Cada código mostra quantas vezes foi usado, e dá para listar todos os trechos 
 código. A tela inicial exibe as métricas de cada projeto recente (documentos, códigos,
 citações).
 
+O botão **Análises**, na barra de cima, abre no lugar do documento quatro tabelas, cada
+uma com a escolha de documentos e de códigos (uma categoria ou um grupo marcado vira uma
+linha com a soma dos códigos dele):
+
+- **Códigos nos documentos** — citações de cada código em cada documento, com totais, ou
+  só presença e ausência.
+- **Coocorrência** — quantas vezes dois códigos marcam o mesmo trecho ou trechos que se
+  sobrepõem.
+- **Cobertura** — quanto do texto de cada documento cada código cobre, por caractere.
+  Citação por área de PDF não tem caractere e é contada à parte.
+- **Ordem dos códigos** — onde as citações de um código aparecem em cada documento, do
+  início ao fim.
+
+Clicar num número lista as citações que o formam, e cada uma abre o trecho no documento.
+Cada tabela sai em CSV (separado por ponto e vírgula, para abrir direto no Excel e no
+LibreOffice em português).
+
 ### Importação e exportação REFI-QDA (`.qdpx`)
 
 Interopera com o ATLAS.ti pelo formato aberto REFI-QDA. Abrir um `.qdpx` (pelo "Abrir projeto") cria um

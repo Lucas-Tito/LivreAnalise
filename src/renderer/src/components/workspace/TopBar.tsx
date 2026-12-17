@@ -1,5 +1,5 @@
 import { type JSX, useState } from 'react'
-import { BookText, ChevronDown, Download, History, Loader2, Redo2, Sparkles, StickyNote, Undo2 } from 'lucide-react'
+import { BookText, ChartColumn, ChevronDown, Download, History, Loader2, Redo2, Sparkles, StickyNote, Undo2 } from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { mensagemDeErro } from '@/lib/erros'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,8 @@ export function TopBar(): JSX.Element {
   const closeProject = useAppStore((s) => s.closeProject)
   const notesPanelOpen = useAppStore((s) => s.notesPanelOpen)
   const toggleNotesPanel = useAppStore((s) => s.toggleNotesPanel)
+  const analysisOpen = useAppStore((s) => s.analysisOpen)
+  const toggleAnalysis = useAppStore((s) => s.toggleAnalysis)
   const documentNotes = useAppStore((s) => s.documentNotes)
   const projectNotes = useAppStore((s) => s.projectNotes)
   const [working, setWorking] = useState(false)
@@ -79,6 +81,18 @@ export function TopBar(): JSX.Element {
             <Redo2 className="h-4 w-4" />
           </Button>
         </div>
+        {/* Entrada única das análises: as tabelas (e o que vier depois) são
+            abas da mesma tela, que abre no lugar do documento. */}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void toggleAnalysis()}
+          aria-label="Análises"
+          title="Análises: contagens dos códigos nos documentos"
+          className={analysisOpen ? 'bg-accent' : undefined}
+        >
+          <ChartColumn className="h-4 w-4" />
+        </Button>
         <Button
           size="sm"
           variant="ghost"

@@ -6,6 +6,7 @@ import { PdfViewer } from './PdfViewer'
 import { NotesPanel } from './NotesPanel'
 import { CodeQuotationsDialog } from './CodeQuotationsDialog'
 import { UnsavedTextDialog } from './UnsavedTextDialog'
+import { AnalysisView } from '../analysis/AnalysisView'
 import { useAppStore } from '@/stores/appStore'
 import type { CodeWithCount } from '@shared/types'
 
@@ -14,6 +15,8 @@ export function Workspace(): JSX.Element {
   const notesPanelOpen = useAppStore((s) => s.notesPanelOpen)
   const podeSairDoTexto = useAppStore((s) => s.podeSairDoTexto)
   const currentDocument = useAppStore((s) => s.currentDocument)
+  // As análises abrem no lugar do documento, como uma página do projeto.
+  const analysisOpen = useAppStore((s) => s.analysisOpen)
 
   // O main só pede isto quando há texto não salvo (#31).
   useEffect(
@@ -31,7 +34,9 @@ export function Workspace(): JSX.Element {
         <Sidebar onViewCode={setViewCode} />
         {/* O PDF é mostrado como a página que ele é; o resto, como texto. A
             chave recomeça o leitor a cada documento, sem estado do anterior. */}
-        {currentDocument?.originalFormat === 'pdf' ? (
+        {analysisOpen ? (
+          <AnalysisView />
+        ) : currentDocument?.originalFormat === 'pdf' ? (
           <PdfViewer key={currentDocument.id} />
         ) : (
           <TranscriptPanel />
