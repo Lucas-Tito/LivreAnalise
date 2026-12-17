@@ -19,7 +19,14 @@ import type {
   RenameProjectResult,
   UpdateCodeInput,
   UpdateCollectionInput,
-  UpdateNoteInput
+  UpdateNoteInput,
+  CreateAttributeInput,
+  DocumentAttribute,
+  DocumentAttributeValue,
+  DocumentFolder,
+  SetAttributeValueInput,
+  UpdateAttributeInput,
+  UpdateAttributeResult
 } from '@shared/types'
 import type { HistoryState } from '@shared/ipc'
 import type { ProjectVersion } from '@shared/projectVersions'
@@ -51,6 +58,21 @@ interface AppState {
   renameDocument: (id: number, name: string) => Promise<void>
   updateDocumentText: (id: number, text: string) => Promise<void>
   deleteDocument: (id: number) => Promise<void>
+
+  // Características e pastas: classificam o documento inteiro.
+  attributes: DocumentAttribute[]
+  attributeValues: DocumentAttributeValue[]
+  folders: DocumentFolder[]
+  refreshClassification: () => Promise<void>
+  createAttribute: (input: CreateAttributeInput) => Promise<DocumentAttribute>
+  updateAttribute: (input: UpdateAttributeInput) => Promise<UpdateAttributeResult>
+  deleteAttribute: (id: number) => Promise<void>
+  setDocumentAttributes: (documentId: number, values: SetAttributeValueInput[]) => Promise<void>
+  createFolder: (name: string, parentId: number | null) => Promise<DocumentFolder>
+  renameFolder: (id: number, name: string) => Promise<void>
+  moveFolder: (id: number, parentId: number | null) => Promise<void>
+  deleteFolder: (id: number) => Promise<void>
+  moveDocumentsToFolder: (documentIds: number[], folderId: number | null) => Promise<void>
 
   refreshCodes: () => Promise<void>
   createCode: (input: CreateCodeInput) => Promise<Code>
@@ -133,6 +155,7 @@ async function refreshAfterHistory(
   await get().refreshDocuments()
   await get().refreshCodes()
   await get().refreshCollections()
+  await get().refreshClassification()
   const current = get().currentDocument
   if (current) {
     // Recarrega texto + citações + notas do documento aberto.
@@ -156,6 +179,27 @@ async function refreshAfterHistory(
   await get().refreshHistory()
 }
 
+const EMPTY_CLASSIFICATION = {
+  attributes: [] as DocumentAttribute[],
+  attributeValues: [] as DocumentAttributeValue[],
+  folders: [] as DocumentFolder[]
+}
+
+// Características e pastas dos documentos. Sem projeto aberto (ou com uma
+// ponte que não as tem) a lista fica vazia em vez de derrubar o carregamento.
+async function loadClassification(): Promise<typeof EMPTY_CLASSIFICATION> {
+  try {
+    const [attributes, attributeValues, folders] = await Promise.all([
+      window.api.attributes.list(),
+      window.api.attributes.values(),
+      window.api.folders.list()
+    ])
+    return { attributes, attributeValues, folders }
+  } catch {
+    return { ...EMPTY_CLASSIFICATION }
+  }
+}
+
 async function loadProjectData(set: (partial: Partial<AppState>) => void): Promise<void> {
   const [documents, codes, collections, collectionMembers, projectNotes] =
     await Promise.all([
@@ -165,7 +209,7 @@ async function loadProjectData(set: (partial: Partial<AppState>) => void): Promi
       window.api.collections.allMembers(),
       window.api.notes.listProject()
     ])
-  set({ documents, codes, collections, collectionMembers, projectNotes })
+  set({ documents, codes, collections, collectionMembers, projectNotes, ...(await loadClassification()) })
   try {
     set({ history: await window.api.history.state() })
   } catch {
@@ -196,6 +240,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   codes: [],
   collections: [],
   collectionMembers: [],
+  ...EMPTY_CLASSIFICATION,
   codings: [],
   lastUsedCodeId: null,
   busy: false,
@@ -247,6 +292,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
+      ...EMPTY_CLASSIFICATION,
       ...resetNotesState()
     })
     await loadProjectData(set)
@@ -267,6 +313,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
+      ...EMPTY_CLASSIFICATION,
       ...resetNotesState()
     })
     await loadProjectData(set)
@@ -297,6 +344,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
+      ...EMPTY_CLASSIFICATION,
       codings: [],
       ...resetNotesState()
     })
@@ -381,6 +429,70 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshDocuments()
     await get().refreshNotes()
     await get().refreshCodes()
+    // os valores das características saem junto com o documento
+    await get().refreshClassification()
+    await get().refreshHistory()
+  },
+
+  refreshClassification: async () => {
+    set(await loadClassification())
+  },
+
+  createAttribute: async (input) => {
+    const created = await window.api.attributes.create(input)
+    await get().refreshClassification()
+    await get().refreshHistory()
+    return created
+  },
+
+  updateAttribute: async (input) => {
+    const result = await window.api.attributes.update(input)
+    await get().refreshClassification()
+    await get().refreshHistory()
+    return result
+  },
+
+  deleteAttribute: async (id) => {
+    await window.api.attributes.delete(id)
+    await get().refreshClassification()
+    await get().refreshHistory()
+  },
+
+  setDocumentAttributes: async (documentId, values) => {
+    await window.api.attributes.setValues(documentId, values)
+    await get().refreshClassification()
+    await get().refreshHistory()
+  },
+
+  createFolder: async (name, parentId) => {
+    const folder = await window.api.folders.create(name, parentId)
+    await get().refreshClassification()
+    await get().refreshHistory()
+    return folder
+  },
+
+  renameFolder: async (id, name) => {
+    await window.api.folders.rename(id, name)
+    await get().refreshClassification()
+    await get().refreshHistory()
+  },
+
+  moveFolder: async (id, parentId) => {
+    await window.api.folders.move(id, parentId)
+    await get().refreshClassification()
+    await get().refreshHistory()
+  },
+
+  deleteFolder: async (id) => {
+    await window.api.folders.delete(id)
+    await get().refreshClassification()
+    await get().refreshDocuments()
+    await get().refreshHistory()
+  },
+
+  moveDocumentsToFolder: async (documentIds, folderId) => {
+    await window.api.folders.moveDocuments(documentIds, folderId)
+    await get().refreshDocuments()
     await get().refreshHistory()
   },
 
@@ -490,6 +602,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       codes: [],
       collections: [],
       collectionMembers: [],
+      ...EMPTY_CLASSIFICATION,
       documentNotes: [],
       projectNotes: [],
       navigateNoteId: null,
