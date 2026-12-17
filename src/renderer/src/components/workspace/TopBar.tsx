@@ -1,5 +1,16 @@
 import { type JSX, useState } from 'react'
-import { BookText, ChevronDown, Download, History, Loader2, Redo2, Sparkles, StickyNote, Undo2 } from 'lucide-react'
+import {
+  BookText,
+  ChevronDown,
+  Download,
+  GitCompareArrows,
+  History,
+  Loader2,
+  Redo2,
+  Sparkles,
+  StickyNote,
+  Undo2
+} from 'lucide-react'
 import { useAppStore } from '@/stores/appStore'
 import { mensagemDeErro } from '@/lib/erros'
 import { Button } from '@/components/ui/button'
@@ -17,6 +28,9 @@ export function TopBar(): JSX.Element {
   const closeProject = useAppStore((s) => s.closeProject)
   const notesPanelOpen = useAppStore((s) => s.notesPanelOpen)
   const toggleNotesPanel = useAppStore((s) => s.toggleNotesPanel)
+  const comparacaoAberta = useAppStore((s) => s.comparacaoAberta)
+  const abrirComparacao = useAppStore((s) => s.abrirComparacao)
+  const fecharComparacao = useAppStore((s) => s.fecharComparacao)
   const documentNotes = useAppStore((s) => s.documentNotes)
   const projectNotes = useAppStore((s) => s.projectNotes)
   const [working, setWorking] = useState(false)
@@ -90,6 +104,16 @@ export function TopBar(): JSX.Element {
           <StickyNote className="h-4 w-4" />
           {/* o número fica, porque é informação que não dá para inferir do ícone */}
           {noteCount > 0 && <span className="text-xs">{noteCount}</span>}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={comparacaoAberta && !notesPanelOpen ? fecharComparacao : abrirComparacao}
+          aria-label="Comparar com outro codificador"
+          title="Comparar com outro codificador"
+          className={comparacaoAberta && !notesPanelOpen ? 'bg-accent' : undefined}
+        >
+          <GitCompareArrows className="h-4 w-4" />
         </Button>
         <Button
           size="sm"

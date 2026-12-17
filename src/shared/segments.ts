@@ -205,6 +205,14 @@ export function resolveAnchorPos(
  * destaque da busca tem de conviver com a cor da codificacao e com o
  * sublinhado da nota no mesmo trecho, sem nenhum deles apagar o outro.
  */
+/**
+ * Id do trecho que a comparação entre codificadores manda destacar. Entra no
+ * `markSearchHits` como uma ocorrência a mais, porque o trecho pode não ter
+ * citação neste projeto (só o colega marcou). Negativo para não colidir com o
+ * índice das ocorrências da busca, nem com o −1 de "nenhuma".
+ */
+export const ID_TRECHO_LOCALIZADO = -2
+
 export function markSearchHits(
   segments: DisplaySegment[],
   hits: NoteAnchor[]

@@ -6,6 +6,7 @@ import {
   anchorPositions,
   buildLineRows,
   computeSegments,
+  ID_TRECHO_LOCALIZADO,
   markNoteAnchors,
   markSearchHits,
   markPendingSelection,
@@ -58,6 +59,8 @@ export function TranscriptPanel(): JSX.Element {
   const clearNavigateNote = useAppStore((s) => s.clearNavigateNote)
   const locateCodingId = useAppStore((s) => s.locateCodingId)
   const locateSeq = useAppStore((s) => s.locateSeq)
+  const trechoLocalizado = useAppStore((s) => s.trechoLocalizado)
+  const trechoSeq = useAppStore((s) => s.trechoSeq)
   const zoom = useZoomStore((s) => s.zoom)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -93,6 +96,8 @@ export function TranscriptPanel(): JSX.Element {
   const [flashNoteId, setFlashNoteId] = useState<number | null>(null)
   // Ocorrência localizada vinda do painel de trechos: pisca como a nota.
   const [flashCodingId, setFlashCodingId] = useState<number | null>(null)
+  // Trecho vindo da comparação entre codificadores: pisca mesmo sem citação.
+  const [flashTrecho, setFlashTrecho] = useState<{ start: number; end: number } | null>(null)
   const [editTip, setEditTip] = useState<{
     x: number
     y: number
@@ -243,7 +248,14 @@ export function TranscriptPanel(): JSX.Element {
         : [],
     [text, termo, buscaAberta]
   )
-  const hitSegments = useMemo(() => markSearchHits(noteSegments, hits), [noteSegments, hits])
+  const hitSegments = useMemo(
+    () =>
+      markSearchHits(
+        noteSegments,
+        flashTrecho ? [...hits, { id: ID_TRECHO_LOCALIZADO, ...flashTrecho }] : hits
+      ),
+    [noteSegments, hits, flashTrecho]
+  )
   const lineRows = useMemo(
     () => buildLineRows(text, hitSegments),
     [text, hitSegments]
@@ -273,6 +285,27 @@ export function TranscriptPanel(): JSX.Element {
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locateSeq])
+
+  // Trecho da comparação entre codificadores. Primeiro marca (o que parte os
+  // segmentos e cria um span começando no trecho), depois rola até ele.
+  useEffect(() => {
+    if (!trechoLocalizado || trechoLocalizado.documentId !== currentDocument?.id) return
+    setFlashTrecho({ start: trechoLocalizado.start, end: trechoLocalizado.end })
+    const timer = setTimeout(() => setFlashTrecho(null), 2500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trechoSeq])
+
+  useEffect(() => {
+    if (!flashTrecho || !textRef.current) return
+    const anchor = resolveAnchorPos(flashTrecho.start, anchorPositions(lineRows))
+    const el =
+      anchor === null
+        ? null
+        : textRef.current.querySelector<HTMLElement>(`[data-pos="${anchor}"]`)
+    el?.scrollIntoView({ block: 'center' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flashTrecho])
 
   const irParaHit = (dir: 1 | -1): void => {
     if (hits.length === 0) return
@@ -816,14 +849,15 @@ export function TranscriptPanel(): JSX.Element {
                           const segStart = seg.start
                           const segEnd = seg.end
                           const segText = seg.text
-                          const ehHit = (seg.hitIds?.length ?? 0) > 0
+                          const ehTrecho = seg.hitIds?.includes(ID_TRECHO_LOCALIZADO) ?? false
+                          const ehHit = seg.hitIds?.some((id) => id !== ID_TRECHO_LOCALIZADO) ?? false
                           const ehHitAtual =
                             ehHit && seg.hitIds!.includes(Math.min(hitAtual, hits.length - 1))
                           // fundo da busca por cima da cor do codigo: box-shadow
                           // interno nao disputa o backgroundColor do trecho
-                          const estiloBusca = ehHit
+                          const estiloBusca = ehHit || ehTrecho
                             ? {
-                                boxShadow: ehHitAtual
+                                boxShadow: ehHitAtual || ehTrecho
                                   ? 'inset 0 0 0 999px rgba(250, 204, 21, 0.55)'
                                   : 'inset 0 0 0 999px rgba(250, 204, 21, 0.25)',
                                 borderRadius: 2
