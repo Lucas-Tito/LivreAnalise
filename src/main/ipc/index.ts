@@ -5,6 +5,7 @@ import { registerVersionHandlers } from './versions'
 import { registerNoteHandlers } from './notes'
 import { registerDocumentHandlers } from './documents'
 import { registerCollectionHandlers } from './collections'
+import { registerClassificationHandlers } from './classification'
 import { registerProjectHandlers } from './project'
 import { registerAiExportHandlers } from './aiExport'
 import { registerQdpxHandlers } from './qdpx'
@@ -15,6 +16,7 @@ export function registerIpcHandlers(): void {
   registerDocumentHandlers()
   registerCodeHandlers()
   registerCollectionHandlers()
+  registerClassificationHandlers()
   registerCodingHandlers()
   registerNoteHandlers()
   registerQdpxHandlers()

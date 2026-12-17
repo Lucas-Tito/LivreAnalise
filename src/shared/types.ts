@@ -33,10 +33,80 @@ export interface DocumentRecord {
   sourceFilename: string | null
   charCount: number
   importedAt: string
+  /** Pasta onde o documento está; null (ou ausente) fica fora das pastas. */
+  folderId?: number | null
 }
 
 export interface DocumentWithText extends DocumentRecord {
   plainText: string
+}
+
+/**
+ * Característica de documento: uma pergunta feita a todos os documentos
+ * (Gênero, Idade, Cidade, Data da entrevista). Classifica o documento inteiro,
+ * não um trecho. No REFI-QDA é a Variable.
+ */
+export type AttributeType = 'text' | 'number' | 'date' | 'list'
+
+export interface DocumentAttribute {
+  id: number
+  guid: string
+  name: string
+  type: AttributeType
+  /** Só na lista: as opções fixas, na ordem em que aparecem. */
+  options: string[]
+  description: string | null
+  sortOrder: number
+}
+
+/**
+ * O valor de uma característica num documento. Um por par: o documento tem no
+ * máximo um valor de cada característica. Guardado como texto normalizado:
+ * número com ponto decimal, data como AAAA-MM-DD, lista como a opção exata.
+ */
+export interface DocumentAttributeValue {
+  documentId: number
+  attributeId: number
+  value: string
+}
+
+export interface CreateAttributeInput {
+  name: string
+  type: AttributeType
+  options?: string[]
+  description?: string | null
+}
+
+export interface UpdateAttributeInput {
+  id: number
+  name?: string
+  type?: AttributeType
+  options?: string[]
+  /**
+   * Opções renomeadas na lista, de -> para: os documentos que tinham a opção
+   * antiga passam a ter a nova em vez de perder o valor.
+   */
+  renamedOptions?: Array<[string, string]>
+  description?: string | null
+}
+
+export interface UpdateAttributeResult {
+  /** Valores que deixaram de caber no tipo ou nas opções e saíram. */
+  removedValues: number
+}
+
+export interface SetAttributeValueInput {
+  attributeId: number
+  /** null ou vazio apaga o valor. */
+  value: string | null
+}
+
+export interface DocumentFolder {
+  id: number
+  guid: string
+  name: string
+  parentId: number | null
+  sortOrder: number
 }
 
 export interface Code {
@@ -229,6 +299,8 @@ export interface ImportReport {
   documents: number
   codings: number
   notes: number
+  /** Características de documento importadas (Variables do REFI-QDA). */
+  attributes?: number
   skipped: string[]
 }
 

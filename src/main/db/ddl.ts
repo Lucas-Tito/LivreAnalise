@@ -31,6 +31,45 @@ CREATE TABLE IF NOT EXISTS document_files (
 );
 `
 
+// Classificação do documento inteiro: pastas para organizar a lista e
+// características (Gênero, Idade...) com um valor por documento. A pasta do
+// documento é a coluna documents.folder_id; apagar a pasta solta os documentos
+// (SET NULL), nunca os apaga.
+export const DOCUMENT_CLASSIFICATION_DDL = `
+CREATE TABLE IF NOT EXISTS document_folders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guid TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  parent_id INTEGER REFERENCES document_folders(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS document_attributes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guid TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'text',
+  options TEXT NOT NULL DEFAULT '[]',
+  description TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS document_attribute_values (
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  attribute_id INTEGER NOT NULL REFERENCES document_attributes(id) ON DELETE CASCADE,
+  value TEXT NOT NULL,
+  PRIMARY KEY (document_id, attribute_id)
+);
+
+CREATE INDEX IF NOT EXISTS document_attribute_values_by_attribute
+  ON document_attribute_values(attribute_id, value);
+`
+
+// A coluna da pasta no documento. Num projeto antigo a tabela documents já
+// existe, então o CREATE do SCHEMA_DDL não a acrescenta: quem acrescenta é a
+// migração 6, com esta mesma definição.
+export const DOCUMENT_FOLDER_COLUMN = 'folder_id INTEGER REFERENCES document_folders(id) ON DELETE SET NULL'
+
 // Uma citação de texto não se repete: mesmo documento, código e intervalo. A
 // citação por área (coluna \`area\`) não tem intervalo de texto próprio, só uma
 // âncora, e duas áreas diferentes podem ter a mesma; por isso o índice vale só
@@ -62,7 +101,8 @@ CREATE TABLE IF NOT EXISTS documents (
   original_format TEXT NOT NULL,
   source_filename TEXT,
   char_count INTEGER NOT NULL DEFAULT 0,
-  imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  ${DOCUMENT_FOLDER_COLUMN}
 );
 
 CREATE TABLE IF NOT EXISTS codes (
@@ -107,4 +147,5 @@ CREATE INDEX IF NOT EXISTS codings_by_code ON codings(code_id);
 CREATE INDEX IF NOT EXISTS codes_by_parent ON codes(parent_id);
 ${NOTES_DDL}
 ${DOCUMENT_FILES_DDL}
+${DOCUMENT_CLASSIFICATION_DDL}
 `

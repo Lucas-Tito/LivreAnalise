@@ -1,5 +1,12 @@
 import Database from 'better-sqlite3'
-import { CODINGS_UNIQUE_TEXT_SPAN_DDL, DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL } from './ddl'
+import {
+  CODINGS_UNIQUE_TEXT_SPAN_DDL,
+  DOCUMENT_CLASSIFICATION_DDL,
+  DOCUMENT_FILES_DDL,
+  DOCUMENT_FOLDER_COLUMN,
+  NOTES_DDL,
+  SCHEMA_DDL
+} from './ddl'
 
 /**
  * Versão do schema do banco, independente da versão do aplicativo
@@ -7,7 +14,7 @@ import { CODINGS_UNIQUE_TEXT_SPAN_DDL, DOCUMENT_FILES_DDL, NOTES_DDL, SCHEMA_DDL
  * versionamento, não têm carimbo (`user_version = 0`) e correspondem à
  * versão 1.
  */
-export const CURRENT_SCHEMA_VERSION = 5
+export const CURRENT_SCHEMA_VERSION = 6
 
 export interface Migration {
   version: number
@@ -59,6 +66,18 @@ export const MIGRATIONS: Migration[] = [
         raw.exec('ALTER TABLE codes ADD COLUMN is_category INTEGER NOT NULL DEFAULT 0')
       }
       raw.exec('UPDATE codes SET is_category = 1 WHERE id IN (SELECT parent_id FROM codes WHERE parent_id IS NOT NULL)')
+    }
+  },
+  {
+    version: 6,
+    description: 'características e pastas de documento',
+    up: (raw) => {
+      raw.exec(DOCUMENT_CLASSIFICATION_DDL)
+      // Com a referência à pasta: a conferência do schema acrescentaria a
+      // coluna sem ela, e apagar a pasta deixaria o documento apontando para
+      // uma pasta que não existe.
+      const [coluna, ...definicao] = DOCUMENT_FOLDER_COLUMN.split(' ')
+      addColumnIfMissing(raw, 'documents', coluna, definicao.join(' '))
     }
   }
 ]
