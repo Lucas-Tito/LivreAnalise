@@ -1,5 +1,6 @@
 import type { AiExportScope } from './aiExport'
 import type { ProjectVersion } from './projectVersions'
+import type { PedidoVocabulario, ResultadoVocabulario } from './vocabulario/tipos'
 import type {
   Code,
   Collection,
@@ -107,6 +108,9 @@ export const IPC = {
   },
   qdpx: {
     export: 'qdpx:export'
+  },
+  vocabulario: {
+    analisar: 'vocabulario:analisar'
   },
   history: {
     state: 'history:state',
@@ -216,6 +220,9 @@ export interface Api {
   }
   qdpx: {
     export: () => Promise<ExportResult | null>
+  }
+  vocabulario: {
+    analisar: (pedido: PedidoVocabulario) => Promise<ResultadoVocabulario>
   }
   view: {
     notifyFont: (font: string) => void

@@ -90,6 +90,9 @@ const api: Api = {
   qdpx: {
     export: () => ipcRenderer.invoke(IPC.qdpx.export)
   },
+  vocabulario: {
+    analisar: (pedido) => ipcRenderer.invoke(IPC.vocabulario.analisar, pedido)
+  },
   history: {
     state: () => ipcRenderer.invoke(IPC.history.state),
     undo: () => ipcRenderer.invoke(IPC.history.undo),
