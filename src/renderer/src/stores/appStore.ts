@@ -21,7 +21,7 @@ import type {
   UpdateCollectionInput,
   UpdateNoteInput
 } from '@shared/types'
-import type { HistoryState } from '@shared/ipc'
+import type { ComparacaoComOutro, HistoryState } from '@shared/ipc'
 import type { ProjectVersion } from '@shared/projectVersions'
 
 interface AppState {
@@ -122,6 +122,20 @@ interface AppState {
   registerTextoAcoes: (acoes: AppState['textoAcoes']) => void
   podeSairDoTexto: () => Promise<boolean>
   responderSaidaDoTexto: (ok: boolean) => void
+
+  // Comparação com outro codificador (#84). O resultado fica aqui, e não no
+  // painel, para sobreviver a fechar e abrir o painel durante a revisão.
+  comparacao: ComparacaoComOutro | null
+  comparacaoAberta: boolean
+  abrirComparacao: () => void
+  fecharComparacao: () => void
+  /** Sem caminho, pergunta o arquivo; com caminho, compara de novo. */
+  compararCom: (caminho?: string) => Promise<void>
+  // Trecho a destacar no documento, que pode não ter citação neste projeto (o
+  // colega marcou e você não). `trechoSeq` dispara a rolagem, como o locateSeq.
+  trechoLocalizado: { documentId: number; start: number; end: number } | null
+  trechoSeq: number
+  localizarTrecho: (documentId: number, start: number, end: number) => Promise<boolean>
 }
 
 async function refreshAfterHistory(
@@ -184,7 +198,11 @@ function resetNotesState(): Partial<AppState> {
     projectNotes: [],
     navigateNoteId: null,
     locateCodingId: null,
-    editorNoteId: null
+    editorNoteId: null,
+    // a comparação é do projeto que estava aberto
+    comparacao: null,
+    comparacaoAberta: false,
+    trechoLocalizado: null
   }
 }
 
@@ -209,6 +227,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   notesFlush: null,
   history: { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null },
   versions: [],
+  comparacao: null,
+  comparacaoAberta: false,
+  trechoLocalizado: null,
+  trechoSeq: 0,
 
   loadRecents: async () => {
     const recents = await window.api.project.recents()
@@ -495,7 +517,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       navigateNoteId: null,
       editorNoteId: null,
       locateCodingId: null,
-      versions: []
+      versions: [],
+      // a versão restaurada tem outras citações: a comparação antiga não vale
+      comparacao: null,
+      trechoLocalizado: null
     })
     await loadProjectData(set)
     await get().refreshVersions()
@@ -599,6 +624,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (!(await get().selectDocument(coding.documentId))) return false
     }
     set((s) => ({ locateCodingId: coding.id, locateSeq: s.locateSeq + 1 }))
+    return true
+  },
+
+  // O painel de notas e o da comparação ocupam o mesmo lugar: abrir a
+  // comparação fecha as notas, e as notas abertas por cima dela a escondem até
+  // serem fechadas.
+  abrirComparacao: () => set({ comparacaoAberta: true, notesPanelOpen: false }),
+
+  fecharComparacao: () => set({ comparacaoAberta: false }),
+
+  compararCom: async (caminho) => {
+    const comparacao = await window.api.concordancia.comparar(caminho)
+    if (comparacao) set({ comparacao })
+  },
+
+  localizarTrecho: async (documentId, start, end) => {
+    const doc = get().currentDocument
+    if (!doc || doc.id !== documentId) {
+      if (!(await get().selectDocument(documentId))) return false
+    }
+    set((s) => ({ trechoLocalizado: { documentId, start, end }, trechoSeq: s.trechoSeq + 1 }))
     return true
   },
 

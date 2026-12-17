@@ -8,6 +8,7 @@ import { registerCollectionHandlers } from './collections'
 import { registerProjectHandlers } from './project'
 import { registerAiExportHandlers } from './aiExport'
 import { registerQdpxHandlers } from './qdpx'
+import { registerConcordanciaHandlers } from './concordancia'
 import { registerTranscriptionHandlers } from './transcription'
 
 export function registerIpcHandlers(): void {
@@ -18,6 +19,7 @@ export function registerIpcHandlers(): void {
   registerCodingHandlers()
   registerNoteHandlers()
   registerQdpxHandlers()
+  registerConcordanciaHandlers()
   registerAiExportHandlers()
   registerTranscriptionHandlers()
   registerHistoryHandlers()

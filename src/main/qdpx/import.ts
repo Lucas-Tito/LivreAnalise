@@ -23,7 +23,7 @@ import { mapearPosicoesNormalizadas } from './pdfSelections'
  * seleções levadas junto. O REFI-QDA conta posições no arquivo como ele veio:
  * um .txt com \r\n deslocaria cada citação um caractere por linha anterior.
  */
-function normalizarDocumento(doc: QdpxDocument): QdpxDocument {
+export function normalizarDocumento(doc: QdpxDocument): QdpxDocument {
   const plainText = normalizeText(doc.plainText)
   if (plainText.length === doc.plainText.length) return { ...doc, plainText }
   const mapear = mapearPosicoesNormalizadas(doc.plainText)

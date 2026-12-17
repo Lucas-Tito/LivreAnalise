@@ -29,6 +29,7 @@ import { useAppStore } from '@/stores/appStore'
 import { ZOOM_MAX, ZOOM_MIN, useZoomStore } from '@/stores/zoomStore'
 import {
   computeSegments,
+  ID_TRECHO_LOCALIZADO,
   markNoteAnchors,
   markPendingSelection,
   markSearchHits,
@@ -407,6 +408,8 @@ export function PdfViewer(): JSX.Element {
   const clearNavigateNote = useAppStore((s) => s.clearNavigateNote)
   const locateCodingId = useAppStore((s) => s.locateCodingId)
   const locateSeq = useAppStore((s) => s.locateSeq)
+  const trechoLocalizado = useAppStore((s) => s.trechoLocalizado)
+  const trechoSeq = useAppStore((s) => s.trechoSeq)
   const zoom = useZoomStore((s) => s.zoom)
   const zoomIn = useZoomStore((s) => s.zoomIn)
   const zoomOut = useZoomStore((s) => s.zoomOut)
@@ -613,6 +616,8 @@ export function PdfViewer(): JSX.Element {
   const [dragPreviewPos, setDragPreviewPos] = useState<number | null>(null)
   const [flashNoteId, setFlashNoteId] = useState<number | null>(null)
   const [flashCodingId, setFlashCodingId] = useState<number | null>(null)
+  // Trecho vindo da comparação entre codificadores: pisca mesmo sem citação.
+  const [flashTrecho, setFlashTrecho] = useState<{ start: number; end: number } | null>(null)
   const [areaMode, setAreaMode] = useState(false)
   // A área sendo desenhada, enquanto o botão do mouse está apertado.
   const [draftArea, setDraftArea] = useState<PageArea | null>(null)
@@ -846,10 +851,11 @@ export function PdfViewer(): JSX.Element {
       ),
       pending?.area ? null : pending
     )
-    return markSearchHits(markNoteAnchors(segs, noteAnchors), hits).filter(
+    const marcas = flashTrecho ? [...hits, { id: ID_TRECHO_LOCALIZADO, ...flashTrecho }] : hits
+    return markSearchHits(markNoteAnchors(segs, noteAnchors), marcas).filter(
       (s) => s.codingIds.length > 0 || s.isPending || s.noteIds.length > 0 || (s.hitIds?.length ?? 0) > 0
     )
-  }, [text, previewCodings, pending, noteAnchors, hits])
+  }, [text, previewCodings, pending, noteAnchors, hits, flashTrecho])
 
   // Os trechos de cada página, com a mesma identidade entre renders quando
   // nada mudou nela: a página é memo e não remede à toa.
@@ -864,11 +870,12 @@ export function PdfViewer(): JSX.Element {
 
   const styleFor = useCallback(
     (seg: DisplaySegment): CSSProperties => {
-      const ehHit = (seg.hitIds?.length ?? 0) > 0
+      const ehHit = seg.hitIds?.some((id) => id !== ID_TRECHO_LOCALIZADO) ?? false
       const ehHitAtual = ehHit && seg.hitIds!.includes(hitIndex)
       const flash =
         (flashNoteId != null && seg.noteIds.includes(flashNoteId)) ||
-        (flashCodingId != null && seg.codingIds.includes(flashCodingId))
+        (flashCodingId != null && seg.codingIds.includes(flashCodingId)) ||
+        (seg.hitIds?.includes(ID_TRECHO_LOCALIZADO) ?? false)
       const nota: CSSProperties =
         seg.noteIds.length > 0 ? { borderBottom: '2px dotted rgba(30, 64, 175, 0.9)' } : {}
       const busca = ehHit
@@ -1065,6 +1072,16 @@ export function PdfViewer(): JSX.Element {
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locateSeq, loaded])
+
+  // Trecho da comparação entre codificadores, com ou sem citação neste projeto.
+  useEffect(() => {
+    if (!trechoLocalizado || !loaded || trechoLocalizado.documentId !== documentId) return
+    scrollToRange(trechoLocalizado.start, trechoLocalizado.end)
+    setFlashTrecho({ start: trechoLocalizado.start, end: trechoLocalizado.end })
+    const timer = setTimeout(() => setFlashTrecho(null), 2500)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trechoSeq, loaded])
 
   // Busca: Ctrl+F abre, Enter/F3 anda, Esc fecha — como no texto.
   const irParaHit = (dir: 1 | -1): void => {
