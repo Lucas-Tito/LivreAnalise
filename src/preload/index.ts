@@ -90,6 +90,9 @@ const api: Api = {
   qdpx: {
     export: () => ipcRenderer.invoke(IPC.qdpx.export)
   },
+  concordancia: {
+    comparar: (caminho) => ipcRenderer.invoke(IPC.concordancia.comparar, caminho)
+  },
   history: {
     state: () => ipcRenderer.invoke(IPC.history.state),
     undo: () => ipcRenderer.invoke(IPC.history.undo),

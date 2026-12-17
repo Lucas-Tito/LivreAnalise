@@ -1,4 +1,5 @@
 import type { AiExportScope } from './aiExport'
+import type { ResultadoComparacao } from './concordancia'
 import type { ProjectVersion } from './projectVersions'
 import type {
   Code,
@@ -107,6 +108,9 @@ export const IPC = {
   },
   qdpx: {
     export: 'qdpx:export'
+  },
+  concordancia: {
+    comparar: 'concordancia:comparar'
   },
   history: {
     state: 'history:state',
@@ -217,6 +221,14 @@ export interface Api {
   qdpx: {
     export: () => Promise<ExportResult | null>
   }
+  concordancia: {
+    /**
+     * Compara o projeto aberto com o arquivo de outro codificador (.liva ou
+     * .qdpx), que só é lido. Sem caminho, pergunta qual arquivo; null se a
+     * pessoa cancelar.
+     */
+    comparar: (caminho?: string) => Promise<ComparacaoComOutro | null>
+  }
   view: {
     notifyFont: (font: string) => void
     setInterfaceScale: (scale: number) => void
@@ -240,6 +252,14 @@ export interface Api {
     restore: (id: string) => Promise<OpenProjectResult | null>
     onChanged: (listener: () => void) => () => void
   }
+}
+
+export interface ComparacaoComOutro {
+  /** Caminho do arquivo do outro codificador, para comparar de novo. */
+  caminho: string
+  /** Nome do arquivo, que a tela usa para dizer quem marcou. */
+  arquivo: string
+  resultado: ResultadoComparacao
 }
 
 export interface HistoryState {
