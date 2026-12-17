@@ -111,6 +111,31 @@ Cada código mostra quantas vezes foi usado, e dá para listar todos os trechos 
 código. A tela inicial exibe as métricas de cada projeto recente (documentos, códigos,
 citações).
 
+### Análises de vocabulário
+
+O botão **Vocabulário**, na barra de cima, abre uma tela com análises sobre as palavras do
+material. Tudo é calculado dentro do app, sem R, Python ou serviço externo.
+
+- **Frequência**: as palavras mais usadas, com quantas vezes e em quantos documentos.
+- **Expressões**: sequências de duas ou três palavras que se repetem ("falta de recursos").
+- **Árvore de palavras**: o que vem antes e depois de uma palavra ou expressão, com os
+  contextos iguais num ramo só, e a lista dos trechos onde ela aparece.
+- **Nuvem**: as palavras em tamanho proporcional à frequência.
+- **Palavras-chave**: as expressões mais características de cada documento, pelo método
+  YAKE (Campos e outros, 2020).
+- **Associações**: as palavras que aparecem nos mesmos segmentos que a escolhida mais do
+  que o acaso explicaria, pelo qui-quadrado.
+
+O texto analisado pode ser o documento inteiro ou só os trechos marcados com os códigos
+escolhidos. Antes das contas, o texto vai para minúsculas, sem pontuação e com os acentos,
+e é cortado em segmentos de cerca de 40 palavras. Duas opções mudam a preparação:
+
+- **Juntar formas da mesma palavra** conta "trabalhadores" e "trabalhando" como uma
+  palavra só, pela raiz do redutor Snowball para português.
+- **Tirar palavras vazias** deixa fora das contagens artigos, preposições, pronomes e
+  formas de ser, estar, ter e haver. A lista padrão é a do Snowball e pode ser editada; a
+  lista editada vale para todos os projetos.
+
 ### Importação e exportação REFI-QDA (`.qdpx`)
 
 Interopera com o ATLAS.ti pelo formato aberto REFI-QDA. Abrir um `.qdpx` (pelo "Abrir projeto") cria um
@@ -268,3 +293,8 @@ repositório, que roda em processo separado, mas cria obrigações de distribui�
 binário em si (disponibilizar o fonte correspondente e o texto da licença). A alternativa
 é trocar por uma build LGPL, que é suficiente para o que o app faz — nenhum componente GPL
 (x264, x265) é usado aqui. Isso também está registrado na issue #27.
+
+As análises de vocabulário usam o redutor e a lista de palavras vazias do projeto
+**Snowball** para português, sob a licença BSD de 3 cláusulas. O redutor foi escrito aqui a
+partir da descrição publicada do algoritmo, e o aviso de copyright do Snowball está no
+início de `src/shared/vocabulario/stemmer.ts` e de `src/shared/vocabulario/palavrasVazias.ts`.
